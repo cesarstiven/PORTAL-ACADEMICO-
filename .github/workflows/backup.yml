@@ -1,0 +1,75 @@
+# Copia de seguridad diaria de la base de datos (Supabase, plan gratis: no trae backups propios).
+# 1) Saca una copia del esquema "public" con pg_dump.  2) La prueba restaurándola en un Postgres vacío.
+# 3) La cifra con una clave (el repo es público: sin cifrar, cualquiera podría descargarla).  4) La guarda 30 días.
+# Secretos necesarios en GitHub (Settings > Secrets and variables > Actions):
+#   SUPABASE_DB_URL     -> cadena del "Session pooler" de Supabase (puerto 5432; la conexión directa es solo IPv6)
+#   BACKUP_PASSPHRASE   -> clave larga para cifrar; guárdala también fuera de GitHub o no podrás abrir los backups
+# Cómo restaurar: ver docs/backups.md
+name: Backup diario de la base
+
+on:
+  schedule:
+    - cron: '0 8 * * *'   # 3:00 a. m. hora de Colombia
+  workflow_dispatch:       # también se puede correr a mano desde la pestaña Actions
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      restaurar:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: prueba
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Revisar secretos
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+          CLAVE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$DB" ] || [ -z "$CLAVE" ]; then
+            echo "::error::Faltan los secretos SUPABASE_DB_URL y/o BACKUP_PASSPHRASE (ver comentarios del archivo)"; exit 1
+          fi
+          if [ ${#CLAVE} -lt 20 ]; then echo "::error::BACKUP_PASSPHRASE debe tener al menos 20 caracteres"; exit 1; fi
+
+      - name: Sacar la copia (pg_dump 17, mismo motor que Supabase)
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          docker run --rm -e DB postgres:17 sh -c 'pg_dump "$DB" --schema=public --format=custom --no-owner --no-privileges' > cepdeco.dump
+          ls -l cepdeco.dump
+          test -s cepdeco.dump
+
+      - name: Probar que la copia se puede restaurar
+        run: |
+          docker run --rm --network host -v "$PWD:/b" -e PGPASSWORD=prueba postgres:17 sh -c '
+            pg_restore -h 127.0.0.1 -p 5433 -U postgres -d postgres --no-owner --no-privileges /b/cepdeco.dump 2> /b/restore.log || true
+            for t in usuarios calificaciones transacciones abonos_matricula; do
+              printf "%s=" "$t"; psql -h 127.0.0.1 -p 5433 -U postgres -d postgres -At -c "SELECT COUNT(*) FROM $t" 2>/dev/null || echo "FALLA"
+            done' | tee conteo.txt
+          if ! grep -Eq '^usuarios=[1-9]' conteo.txt || grep -q FALLA conteo.txt; then
+            echo "::error::La copia no se pudo restaurar completa"; cat restore.log; exit 1
+          fi
+          echo "Restauración OK: $(tr '\n' ' ' < conteo.txt)"
+
+      - name: Cifrar la copia
+        env:
+          CLAVE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$CLAVE" --symmetric --cipher-algo AES256 \
+              -o "cepdeco-$(date -u +%F).dump.gpg" cepdeco.dump
+          rm -f cepdeco.dump
+
+      - name: Guardar la copia cifrada (30 días)
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-cepdeco-${{ github.run_number }}
+          path: cepdeco-*.dump.gpg
+          retention-days: 30
+          if-no-files-found: error
