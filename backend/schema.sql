@@ -171,6 +171,167 @@ CREATE TABLE IF NOT EXISTS abonos_matricula (
 );
 CREATE INDEX IF NOT EXISTS abonos_cartera_idx ON abonos_matricula (cartera_id);
 
+-- ---------- Pagos por módulos (cuota semanal, módulo o todo, en línea o en secretaría) ----------
+-- Cada fila de cartera_matriculas es un cobro (un módulo de un mes). Se cobra desde "desde" (inicio del mes) y vence en fecha_limite_pago.
+ALTER TABLE cartera_matriculas ADD COLUMN IF NOT EXISTS concepto VARCHAR(80) NOT NULL DEFAULT 'Matrícula del periodo';
+ALTER TABLE cartera_matriculas ADD COLUMN IF NOT EXISTS desde DATE NOT NULL DEFAULT CURRENT_DATE;
+ALTER TABLE cartera_matriculas DROP CONSTRAINT IF EXISTS cartera_matriculas_estudiante_id_periodo_key;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'cartera_cobro_unico') THEN
+        ALTER TABLE cartera_matriculas ADD CONSTRAINT cartera_cobro_unico UNIQUE (estudiante_id, periodo, concepto);
+    END IF;
+END $$;
+-- Todo pago (en línea o en caja) es una transacción; el recibo es la transacción. tipo separa certificado de matrícula.
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS tipo VARCHAR(12) NOT NULL DEFAULT 'CERTIFICADO';
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS medio VARCHAR(20) NOT NULL DEFAULT 'ePayco';
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS registrado_por INT REFERENCES usuarios(id) ON DELETE SET NULL;
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS nota VARCHAR(120);
+-- Comprobante de ePayco guardado automáticamente (referencia, autorización, banco, fecha...): prueba del pago sin capturas
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS datos_epayco JSONB;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'transacciones_tipo_valido') THEN
+        ALTER TABLE transacciones ADD CONSTRAINT transacciones_tipo_valido CHECK (tipo IN ('CERTIFICADO', 'MATRICULA'));
+    END IF;
+END $$;
+-- Cada abono es la parte de un pago aplicada a un módulo (un pago puede cubrir varios módulos)
+ALTER TABLE abonos_matricula ADD COLUMN IF NOT EXISTS transaccion_id INT REFERENCES transacciones(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS abonos_transaccion_idx ON abonos_matricula (transaccion_id);
+
+-- ---------- Programas y malla curricular (información enviada por CEPDECO, noviembre de 2026) ----------
+-- tipo: TECNICO (técnico laboral con resolución) o CURSO (curso corto sin resolución: no puede usar el título "Técnico Laboral").
+-- unidad: cómo se agrupa la malla (por semestre o por mes).
+ALTER TABLE programas ALTER COLUMN resolucion DROP NOT NULL;
+ALTER TABLE programas ADD COLUMN IF NOT EXISTS tipo VARCHAR(10) NOT NULL DEFAULT 'TECNICO';
+ALTER TABLE programas ADD COLUMN IF NOT EXISTS duracion_meses SMALLINT;
+ALTER TABLE programas ADD COLUMN IF NOT EXISTS unidad VARCHAR(10) NOT NULL DEFAULT 'semestre';
+ALTER TABLE programas ADD COLUMN IF NOT EXISTS modalidad VARCHAR(80);
+ALTER TABLE programas ADD COLUMN IF NOT EXISTS horario VARCHAR(80);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'programas_tipo_valido') THEN
+        ALTER TABLE programas ADD CONSTRAINT programas_tipo_valido CHECK (tipo IN ('TECNICO', 'CURSO') AND unidad IN ('semestre', 'mes'));
+    END IF;
+    -- Jornada dominical (Curso de Belleza: días de semana y domingos)
+    ALTER TABLE usuarios DROP CONSTRAINT IF EXISTS usuarios_jornada_valida;
+    ALTER TABLE usuarios ADD CONSTRAINT usuarios_jornada_valida
+        CHECK (jornada IS NULL OR jornada IN ('Mañana', 'Tarde', 'Sabatino', 'Nocturno', 'Dominical'));
+END $$;
+UPDATE programas SET duracion_meses = 18, unidad = 'semestre', modalidad = 'Teórico-práctica, etapa práctica incluida'
+WHERE tipo = 'TECNICO' AND duracion_meses IS NULL;
+INSERT INTO programas (nombre, resolucion, tipo, duracion_meses, unidad, modalidad, horario)
+VALUES ('Curso de Belleza', NULL, 'CURSO', 10, 'mes', 'Teórico-práctica', 'Días de semana y domingos')
+ON CONFLICT (nombre) DO NOTHING;
+
+-- Malla: qué asignaturas tiene cada programa y en qué semestre (o mes). Una asignatura puede estar en varios
+-- programas (CEPDECO las comparte: mismo docente y mismo grupo). Es la única fuente de "asignaturas de un programa";
+-- la columna vieja asignaturas.programa_id ya no se usa (se conserva mientras la versión anterior siga en Render).
+CREATE TABLE IF NOT EXISTS programa_asignaturas (
+    programa_id INT NOT NULL REFERENCES programas(id) ON DELETE CASCADE,
+    asignatura_id INT NOT NULL REFERENCES asignaturas(id) ON DELETE CASCADE,
+    nivel SMALLINT NOT NULL CHECK (nivel BETWEEN 1 AND 24),
+    PRIMARY KEY (programa_id, asignatura_id)
+);
+CREATE INDEX IF NOT EXISTS programa_asignaturas_asig_idx ON programa_asignaturas (asignatura_id);
+INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel)
+SELECT programa_id, id, 1 FROM asignaturas WHERE programa_id IS NOT NULL
+ON CONFLICT DO NOTHING;
+-- Las prácticas son de cada programa (aunque se llamen igual, cada programa hace las suyas).
+DROP TABLE IF EXISTS malla_cepdeco;
+CREATE TEMP TABLE malla_cepdeco (programa, nivel, asignatura) AS VALUES
+    ('Asistente de Educación para la Primera Infancia', 1, 'Principios pedagógicos'),
+    ('Asistente de Educación para la Primera Infancia', 1, 'Didáctica de la educación infantil'),
+    ('Asistente de Educación para la Primera Infancia', 1, 'Técnicas de desarrollo motriz (papel y pintura)'),
+    ('Asistente de Educación para la Primera Infancia', 1, 'Psicomotricidad'),
+    ('Asistente de Educación para la Primera Infancia', 1, 'Familia y comunidad'),
+    ('Asistente de Educación para la Primera Infancia', 2, 'Estrategias de enseñanza y aprendizaje'),
+    ('Asistente de Educación para la Primera Infancia', 2, 'Estrategias de sensibilización en derecho infantil'),
+    ('Asistente de Educación para la Primera Infancia', 2, 'Estimulación adecuada'),
+    ('Asistente de Educación para la Primera Infancia', 2, 'Dimensiones del desarrollo del niño'),
+    ('Asistente de Educación para la Primera Infancia', 2, 'Formulación lúdica'),
+    ('Asistente de Educación para la Primera Infancia', 3, 'Prevención, atención de emergencias y nutrición infantil'),
+    ('Asistente de Educación para la Primera Infancia', 3, 'Administración educativa'),
+    ('Asistente de Educación para la Primera Infancia', 3, 'Prácticas 1 – Primera Infancia'),
+    ('Asistente de Educación para la Primera Infancia', 3, 'Prácticas 2 – Primera Infancia'),
+    ('Asistente de Educación para la Primera Infancia', 3, 'Prácticas 3 – Primera Infancia'),
+    ('Auxiliar Administrativo', 1, 'Seguridad ocupacional'),
+    ('Auxiliar Administrativo', 1, 'Informática 1 y 2'),
+    ('Auxiliar Administrativo', 1, 'Técnicas del servicio al cliente'),
+    ('Auxiliar Administrativo', 1, 'Procesos administrativos y dirección de talento humano'),
+    ('Auxiliar Administrativo', 1, 'Legislación e introducción a la administración'),
+    ('Auxiliar Administrativo', 2, 'Redacción de textos y ortografía'),
+    ('Auxiliar Administrativo', 2, 'Inventario de materiales, equipos y elementos – Técnica de archivo'),
+    ('Auxiliar Administrativo', 2, 'Estadística aplicada a la administración (nómina)'),
+    ('Auxiliar Administrativo', 2, 'Etiqueta y protocolo'),
+    ('Auxiliar Administrativo', 2, 'Investigación y mezcla de mercado'),
+    ('Auxiliar Administrativo', 3, 'Cálculos mercantiles'),
+    ('Auxiliar Administrativo', 3, 'Principios y fundamentos contables'),
+    ('Auxiliar Administrativo', 3, 'Prácticas 1 – Auxiliar Administrativo'),
+    ('Auxiliar Administrativo', 3, 'Prácticas 2 – Auxiliar Administrativo'),
+    ('Auxiliar Administrativo', 3, 'Prácticas 3 – Auxiliar Administrativo'),
+    ('Seguridad Ocupacional y Laboral', 1, 'Fundamentos de salud ocupacional'),
+    ('Seguridad Ocupacional y Laboral', 1, 'Primeros auxilios'),
+    ('Seguridad Ocupacional y Laboral', 1, 'Seguridad social y procesos industriales'),
+    ('Seguridad Ocupacional y Laboral', 1, 'Medicina preventiva y del trabajo'),
+    ('Seguridad Ocupacional y Laboral', 1, 'Enfermedades profesionales'),
+    ('Seguridad Ocupacional y Laboral', 2, 'Tipos de riesgos físicos, químicos y mecánicos'),
+    ('Seguridad Ocupacional y Laboral', 2, 'Diseño e implementación del programa SG-SST'),
+    ('Seguridad Ocupacional y Laboral', 2, 'Planes de emergencia y trabajos de alto riesgo'),
+    ('Seguridad Ocupacional y Laboral', 2, 'Generalidades de la higiene industrial'),
+    ('Seguridad Ocupacional y Laboral', 2, 'Seguridad ocupacional I y II'),
+    ('Seguridad Ocupacional y Laboral', 3, 'Estadística aplicada'),
+    ('Seguridad Ocupacional y Laboral', 3, 'Inspección y matriz de riesgo'),
+    ('Seguridad Ocupacional y Laboral', 3, 'Prácticas 1 – Seguridad Ocupacional'),
+    ('Seguridad Ocupacional y Laboral', 3, 'Prácticas 2 – Seguridad Ocupacional'),
+    ('Seguridad Ocupacional y Laboral', 3, 'Prácticas 3 – Seguridad Ocupacional'),
+    ('Auxiliar en Enfermería', 1, 'Seguridad ocupacional'),
+    ('Auxiliar en Enfermería', 1, 'Primeros auxilios'),
+    ('Auxiliar en Enfermería', 1, 'Inspección microbiana'),
+    ('Auxiliar en Enfermería', 1, 'Laboratorio clínico'),
+    ('Auxiliar en Enfermería', 1, 'Atención prehospitalaria (APH)'),
+    ('Auxiliar en Enfermería', 2, 'Administración de medicamentos'),
+    ('Auxiliar en Enfermería', 2, 'Anatomía'),
+    ('Auxiliar en Enfermería', 2, 'Atención y orientación'),
+    ('Auxiliar en Enfermería', 2, 'Cuidado a la persona 1 y 2'),
+    ('Auxiliar en Enfermería', 2, 'Respaldo a las actividades de diagnóstico individual'),
+    ('Auxiliar en Enfermería', 3, 'Admisión al usuario en la red de servicio de salud'),
+    ('Auxiliar en Enfermería', 3, 'Informática'),
+    ('Auxiliar en Enfermería', 3, 'Práctica I – Enfermería'),
+    ('Auxiliar en Enfermería', 3, 'Práctica II – Enfermería'),
+    ('Auxiliar en Enfermería', 3, 'Práctica III – Enfermería'),
+    ('Auxiliar en Servicios Farmacéuticos', 1, 'Seguridad ocupacional'),
+    ('Auxiliar en Servicios Farmacéuticos', 1, 'Primeros auxilios'),
+    ('Auxiliar en Servicios Farmacéuticos', 1, 'Inspección microbiana'),
+    ('Auxiliar en Servicios Farmacéuticos', 1, 'Laboratorio clínico'),
+    ('Auxiliar en Servicios Farmacéuticos', 1, 'Atención prehospitalaria (APH)'),
+    ('Auxiliar en Servicios Farmacéuticos', 2, 'Administración de medicamentos'),
+    ('Auxiliar en Servicios Farmacéuticos', 2, 'Cuidado a la persona 1 y 2'),
+    ('Auxiliar en Servicios Farmacéuticos', 2, 'Farmacología I y II'),
+    ('Auxiliar en Servicios Farmacéuticos', 2, 'Farmacología III'),
+    ('Auxiliar en Servicios Farmacéuticos', 2, 'Recibir y despachar, atención y orientación'),
+    ('Auxiliar en Servicios Farmacéuticos', 3, 'Dispensar medicamentos I y II'),
+    ('Auxiliar en Servicios Farmacéuticos', 3, 'Informática'),
+    ('Auxiliar en Servicios Farmacéuticos', 3, 'Prácticas I – Servicios Farmacéuticos'),
+    ('Auxiliar en Servicios Farmacéuticos', 3, 'Prácticas II – Servicios Farmacéuticos'),
+    ('Auxiliar en Servicios Farmacéuticos', 3, 'Prácticas III – Servicios Farmacéuticos'),
+    ('Curso de Belleza', 1, 'Seguridad ocupacional'),
+    ('Curso de Belleza', 2, 'Bioseguridad y limpieza facial'),
+    ('Curso de Belleza', 3, 'Visagismo – cejas'),
+    ('Curso de Belleza', 4, 'Pestañas'),
+    ('Curso de Belleza', 5, 'Cabello I: tipos de cabello, cortes y enrulados'),
+    ('Curso de Belleza', 6, 'Cabello II: tinturado básico, alisado de cabello y balayage'),
+    ('Curso de Belleza', 7, 'Cabello III: rayitos, mechas y peinados'),
+    ('Curso de Belleza', 8, 'Uñas tradicionales y semipermanentes'),
+    ('Curso de Belleza', 9, 'Uñas acrílicas, press-on y polygel'),
+    ('Curso de Belleza', 10, 'Depilación');
+INSERT INTO asignaturas (nombre) SELECT DISTINCT asignatura FROM malla_cepdeco ON CONFLICT (nombre) DO NOTHING;
+INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel)
+SELECT p.id, a.id, m.nivel FROM malla_cepdeco m
+JOIN programas p ON p.nombre = m.programa JOIN asignaturas a ON a.nombre = m.asignatura
+ON CONFLICT (programa_id, asignatura_id) DO UPDATE SET nivel = EXCLUDED.nivel;
+DROP TABLE malla_cepdeco;
+
 -- ---------- Seguridad: cerrar la API pública de Supabase ----------
 -- El portal entra solo por el servidor (rol postgres, dueño de las tablas, que no se ve afectado por RLS).
 -- Con RLS activo y SIN políticas, los roles públicos de Supabase (anon / authenticated) no pueden leer ni escribir nada.

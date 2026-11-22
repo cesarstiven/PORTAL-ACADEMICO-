@@ -200,7 +200,7 @@ function plantillaUsuarios(roles, programas, filas = []) {
         '1. Llena una fila por persona en la hoja "Usuarios". Las columnas con * son obligatorias.',
         '2. Usuario: letras, números, punto, guion o guion bajo (3 a 40 caracteres). No puede repetirse.',
         `3. Rol, Tipo documento y Programa tienen lista desplegable. Tipos: ${TIPOS_DOCUMENTO.join(', ')}.`,
-        '4. Programa y Periodo solo aplican a estudiantes. Si pones periodo, se matricula en todas las asignaturas del programa.',
+        '4. Programa y Periodo solo aplican a estudiantes. Si pones periodo, se matricula en las asignaturas del primer semestre (o primer mes) del programa.',
         '5. Clave temporal (solo usuarios nuevos): si la dejas vacía, el portal genera una. Todos deben cambiarla en su primer ingreso.',
         '6. Si el usuario YA EXISTE, se actualizan su nombre, correo, documento, teléfono y programa. El rol y la clave no se cambian desde Excel.',
         '7. En un usuario existente, una celda vacía en Documento, Teléfono o Programa deja el dato como está.',

@@ -1128,7 +1128,7 @@
                         <dl class="datos" id="programa-datos"></dl>
                     </section>
                     <section class="ficha-fila">
-                        <h3>Asignaturas del programa</h3>
+                        <h3>Plan de estudios</h3>
                         <div id="programa-asignaturas"></div>
                     </section>
                 </div>
@@ -1180,7 +1180,19 @@
             <!-- Pagos en línea -->
             <div id="sec-pagos" class="section-view">
                 <h2>Pagos en línea</h2>
-                <p class="section-subtitle">Paga el certificado con ePayco o PSE. Entorno de pruebas (Sandbox): no se transfiere dinero real.</p>
+                <p class="section-subtitle">Paga tus módulos y certificados desde casa con ePayco (PSE, tarjeta, Nequi y más). Entorno de pruebas (Sandbox): no se transfiere dinero real.</p>
+                <section class="bloque" style="border-top:0;padding-top:0">
+                    <h3>Mis módulos</h3>
+                    <p class="texto-sec" id="mat-resumen">Cargando…</p>
+                    <div class="kpis" id="mat-opciones"></div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>Módulo</th><th class="num">Valor</th><th class="num">Falta</th><th>Fecha límite</th><th>Estado</th></tr></thead>
+                            <tbody id="mat-cobros"></tbody>
+                        </table>
+                    </div>
+                </section>
+                <h3 style="margin-top:8px">Certificados</h3>
                 <div class="accion-destacada">
                     <div>
                         <h3>Certificado de Estudios y Paz y Salvo</h3>
@@ -1195,10 +1207,10 @@
             <!-- Mis recibos de pago -->
             <div id="sec-recibos" class="section-view">
                 <h2>Mis recibos de pago</h2>
-                <p class="section-subtitle">Cada pago aprobado sirve para generar un certificado.</p>
+                <p class="section-subtitle">Cada pago aprobado genera su recibo automáticamente. Los pagos de certificado sirven para generar un certificado.</p>
                 <div class="table-wrap">
                     <table class="data-table">
-                        <thead><tr><th>Referencia</th><th class="num">Monto</th><th>Estado</th><th>Fecha</th></tr></thead>
+                        <thead><tr><th>Concepto</th><th>Referencia</th><th class="num">Monto</th><th>Estado</th><th>Fecha</th><th><span class="sr-only">Recibo</span></th></tr></thead>
                         <tbody id="pay-body"></tbody>
                     </table>
                 </div>
@@ -1223,7 +1235,7 @@
                         </label>
                         <label class="campo campo-ancho"><span>Programa (solo estudiantes)</span><select id="nu-programa"></select></label>
                         <label class="campo"><span>Municipio de origen (estudiantes)</span><select id="nu-municipio"><option value="">Sin registrar</option><option>Agustín Codazzi</option><option>Becerril</option><option>La Paz</option><option>Manaure</option><option>San Diego</option><option>Valledupar</option></select></label>
-                        <label class="campo campo-corto"><span>Jornada (estudiantes)</span><select id="nu-jornada"><option value="">Sin registrar</option><option>Mañana</option><option>Tarde</option><option>Sabatino</option><option>Nocturno</option></select></label>
+                        <label class="campo campo-corto"><span>Jornada (estudiantes)</span><select id="nu-jornada"><option value="">Sin registrar</option><option>Mañana</option><option>Tarde</option><option>Sabatino</option><option>Nocturno</option><option>Dominical</option></select></label>
                         <button class="btn btn-primary" onclick="crearUsuario(this)">Crear usuario</button>
                     </div>
                 </section>
@@ -1282,7 +1294,7 @@
                         <label class="campo"><span>Teléfono</span><input id="ed-tel" type="tel" autocomplete="off"></label>
                         <label class="campo campo-ancho" id="ed-programa-campo"><span>Programa</span><select id="ed-programa"></select></label>
                         <label class="campo" id="ed-municipio-campo"><span>Municipio de origen</span><select id="ed-municipio"><option value="">Sin registrar</option><option>Agustín Codazzi</option><option>Becerril</option><option>La Paz</option><option>Manaure</option><option>San Diego</option><option>Valledupar</option></select></label>
-                        <label class="campo campo-corto" id="ed-jornada-campo"><span>Jornada</span><select id="ed-jornada"><option value="">Sin registrar</option><option>Mañana</option><option>Tarde</option><option>Sabatino</option><option>Nocturno</option></select></label>
+                        <label class="campo campo-corto" id="ed-jornada-campo"><span>Jornada</span><select id="ed-jornada"><option value="">Sin registrar</option><option>Mañana</option><option>Tarde</option><option>Sabatino</option><option>Nocturno</option><option>Dominical</option></select></label>
                         <label class="campo campo-ancho"><span>Nueva clave temporal (opcional, mín. 8)</span><input id="ed-clave" type="password" autocomplete="new-password"></label>
                     </div>
                     <div class="barra-acciones">
@@ -1360,6 +1372,7 @@
                     <div class="form-row">
                         <label class="campo campo-ancho"><span>Nombre de la asignatura</span><input id="na-nombre" autocomplete="off"></label>
                         <label class="campo campo-ancho"><span>Curso</span><select id="na-programa"></select></label>
+                        <label class="campo campo-corto"><span>Semestre o mes</span><input id="na-nivel" type="number" min="1" max="24" value="1"></label>
                         <label class="campo"><span>Docente</span><select id="na-docente"></select></label>
                         <button class="btn btn-primary" onclick="crearAsignatura(this)">Crear asignatura</button>
                     </div>
@@ -1373,7 +1386,7 @@
                     <p id="ea-sub" class="texto-sec"></p>
                     <div class="form-row">
                         <label class="campo campo-ancho"><span>Nombre</span><input id="ea-nombre" required autocomplete="off"></label>
-                        <label class="campo campo-ancho"><span>Curso</span><select id="ea-programa"></select></label>
+                        <p class="texto-sec campo-ancho" id="ea-cursos"></p>
                         <label class="campo campo-ancho"><span>Docente</span><select id="ea-docente"></select></label>
                     </div>
                     <div class="barra-acciones">
@@ -1398,11 +1411,12 @@
             <!-- Administración: matrículas -->
             <div id="sec-adm-matriculas" class="section-view">
                 <h2>Matrículas</h2>
-                <p class="section-subtitle">Al elegir un curso, el estudiante queda inscrito en ese programa técnico y en sus asignaturas del periodo.</p>
+                <p class="section-subtitle">Al elegir un curso, el estudiante queda inscrito en ese programa y en las asignaturas del semestre (o mes) que elijas, o solo en una asignatura.</p>
                 <div class="form-row">
                     <label class="campo"><span>Buscar estudiante</span><input id="nm-buscar" type="search" placeholder="Nombre, cédula o usuario" autocomplete="off" oninput="filtrarEstudiantes('nm-buscar', 'nm-est', cursoDelEstudiante)"></label>
                     <label class="campo campo-ancho"><span>Estudiante</span><select id="nm-est" onchange="cursoDelEstudiante()"></select></label>
-                    <label class="campo campo-ancho"><span>Curso (técnico laboral)</span><select id="nm-curso" onchange="filtrarAsignaturas()"></select></label>
+                    <label class="campo campo-ancho"><span>Curso</span><select id="nm-curso" onchange="filtrarAsignaturas()"></select></label>
+                    <label class="campo campo-corto" id="nm-nivel-campo" hidden><span id="nm-nivel-txt">Semestre</span><select id="nm-nivel"></select></label>
                     <label class="campo campo-ancho"><span>Asignatura</span><select id="nm-asig"></select></label>
                     <label class="campo campo-corto"><span>Periodo</span><input id="nm-periodo" placeholder="2026-B"></label>
                     <button class="btn btn-primary" onclick="matricular(this)">Matricular</button>
@@ -1461,7 +1475,7 @@
                 </div>
                 <div class="table-wrap">
                     <table class="data-table">
-                        <thead><tr><th>Estudiante</th><th>Programa y jornada</th><th>Estado de matrícula</th><th>Progreso de pago</th><th class="num">Falta por pagar</th><th>Fecha límite de pago</th><th class="num">Promedio acumulado</th><th><span class="sr-only">Acción</span></th></tr></thead>
+                        <thead><tr><th>Estudiante</th><th>Programa y jornada</th><th>Estado de matrícula</th><th>Progreso de pago</th><th class="num">Falta por pagar</th><th>Próximo vencimiento</th><th class="num">Promedio acumulado</th><th><span class="sr-only">Acción</span></th></tr></thead>
                         <tbody id="car-tabla"></tbody>
                     </table>
                 </div>
@@ -1487,35 +1501,45 @@
 
             <!-- Secretaría / Admin: abonos de matrícula -->
             <div id="sec-abonos" class="section-view">
-                <h2>Abonos de matrícula</h2>
-                <p class="section-subtitle" id="ab-sub">Registra el valor de la matrícula del periodo y los abonos que entrega cada estudiante. Cada abono queda guardado con tu nombre.</p>
+                <h2>Pagos de matrícula</h2>
+                <p class="section-subtitle" id="ab-sub">Cada módulo es un mes. Registra aquí los pagos recibidos en Secretaría; los pagos en línea llegan solos. Cada pago genera su recibo automáticamente.</p>
                 <div class="form-row">
                     <label class="campo"><span>Buscar estudiante</span><input id="ab-buscar" type="search" placeholder="Nombre o documento" autocomplete="off" oninput="filtrarAbonos()"></label>
                     <label class="campo campo-ancho"><span>Estudiante</span><select id="ab-est" onchange="mostrarAbono()"></select></label>
                 </div>
                 <div class="resumen-abono kpis" id="ab-resumen"></div>
                 <section class="bloque">
-                    <h3>Matrícula del periodo</h3>
+                    <h3>Registrar pago recibido en Secretaría</h3>
                     <div class="form-row">
-                        <label class="campo"><span>Valor total (COP)</span><input id="ab-valor" type="number" min="1" step="1000" inputmode="numeric"></label>
-                        <label class="campo"><span>Fecha límite de pago</span><input id="ab-fecha" type="date"></label>
-                        <button type="button" class="btn btn-secondary" onclick="guardarMatricula(this)">Guardar matrícula</button>
+                        <label class="campo"><span>Monto (COP)</span><input id="ab-monto" type="number" min="1" step="1000" inputmode="numeric"></label>
+                        <label class="campo campo-corto"><span>Medio</span><select id="ab-medio"><option>Efectivo</option><option>Transferencia</option><option>Nequi</option><option>Consignación</option></select></label>
+                        <label class="campo campo-ancho"><span>Nota (opcional)</span><input id="ab-nota" maxlength="120"></label>
+                        <button type="button" class="btn btn-primary" onclick="registrarAbono(this)">Registrar pago</button>
                     </div>
+                    <p class="texto-sec">El pago se aplica solo a los módulos pendientes, del más antiguo al más nuevo.</p>
                 </section>
                 <section class="bloque">
-                    <h3>Registrar abono</h3>
-                    <div class="form-row">
-                        <label class="campo"><span>Monto del abono (COP)</span><input id="ab-monto" type="number" min="1" step="1000" inputmode="numeric"></label>
-                        <label class="campo campo-ancho"><span>Nota (opcional)</span><input id="ab-nota" maxlength="120" placeholder="Ej.: efectivo en secretaría, transferencia Nequi"></label>
-                        <button type="button" class="btn btn-primary" onclick="registrarAbono(this)">Registrar abono</button>
-                    </div>
-                </section>
-                <section class="bloque">
-                    <h3>Abonos registrados</h3>
-                    <p class="texto-sec" id="ab-hist-nota">Si un abono quedó mal digitado, el Administrador puede anularlo y registrarlo de nuevo.</p>
+                    <h3>Módulos</h3>
                     <div class="table-wrap">
                         <table class="data-table">
-                            <thead><tr><th>Fecha</th><th class="num">Monto</th><th>Nota</th><th>Registrado por</th><th><span class="sr-only">Acción</span></th></tr></thead>
+                            <thead><tr><th>Módulo</th><th class="num">Valor</th><th class="num">Falta</th><th>Fecha límite</th></tr></thead>
+                            <tbody id="ab-cobros"></tbody>
+                        </table>
+                    </div>
+                    <div class="form-row">
+                        <label class="campo campo-corto"><span>Módulos a crear</span><input id="ab-cant" type="number" min="1" max="24" value="6"></label>
+                        <label class="campo"><span>Desde el mes</span><input id="ab-desde" type="month"></label>
+                        <label class="campo campo-corto"><span>Día de pago</span><input id="ab-dia" type="number" min="1" max="28" value="15"></label>
+                        <label class="campo campo-corto"><span>Valor por módulo</span><input id="ab-valor" type="number" min="1" step="1000" value="100000"></label>
+                        <button type="button" class="btn btn-secondary" onclick="crearModulos(this)">Crear módulos</button>
+                    </div>
+                </section>
+                <section class="bloque">
+                    <h3>Pagos y recibos</h3>
+                    <p class="texto-sec">Si un pago de Secretaría quedó mal digitado, el Administrador puede anularlo y registrarlo de nuevo. Los pagos en línea no se anulan.</p>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>Fecha</th><th class="num">Monto</th><th>Medio</th><th>Aplicado a</th><th>Registrado por</th><th><span class="sr-only">Acciones</span></th></tr></thead>
                             <tbody id="ab-historial"></tbody>
                         </table>
                     </div>
@@ -1686,7 +1710,7 @@ const MENU = {
         { key: 'inicio', label: 'Inicio' },
         DATOS_PERSONALES,
         { grupo: 'Gestión académica', icono: 'academica', items: [['docente', 'Registrar notas'], ['adm-matriculas', 'Matrículas'], ['adm-cursos', 'Cursos y asignaturas']] },
-        { grupo: 'Administración', icono: 'admin', items: [['adm-usuarios', 'Usuarios'], ['adm-pagos', 'Pagos manuales'], ['abonos', 'Abonos de matrícula']] },
+        { grupo: 'Administración', icono: 'admin', items: [['adm-usuarios', 'Usuarios'], ['adm-pagos', 'Pagos manuales'], ['abonos', 'Pagos de matrícula']] },
         { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-cuentas', 'Vigencia de cuentas']] }
     ],
     Gerente: [
@@ -1697,7 +1721,7 @@ const MENU = {
     Secretaria: [
         { key: 'inicio', label: 'Inicio' },
         DATOS_PERSONALES,
-        { grupo: 'Secretaría académica', icono: 'financiera', items: [['abonos', 'Abonos de matrícula']] }
+        { grupo: 'Secretaría académica', icono: 'financiera', items: [['abonos', 'Pagos de matrícula']] }
     ]
 };
 // Atajos que aparecen en el Inicio de cada rol: [sección, texto, ícono]
@@ -1706,7 +1730,7 @@ const ACCESOS = {
     Docente: [['docente', 'Registrar notas', 'academica'], ['datos', 'Mis datos', 'persona']],
     Administrador: [['adm-matriculas', 'Matricular estudiante', 'academica'], ['adm-usuarios', 'Crear usuario', 'admin'], ['docente', 'Registrar notas', 'academica']],
     Gerente: [['ger-cartera', 'Inteligencia y cartera', 'financiera'], ['ger-cuentas', 'Vigencia de cuentas', 'admin']],
-    Secretaria: [['abonos', 'Registrar abono de matrícula', 'financiera']]
+    Secretaria: [['abonos', 'Registrar pago de matrícula', 'financiera']]
 };
 
 function botonNav(key, label, conIcono) {
@@ -1832,7 +1856,7 @@ async function cargarInicio() {
     $('inicio-contacto').innerHTML = contactoHtml();
     const { programas } = await api('/api/programas');
     $('inicio-programas').innerHTML = programas
-        .map((p) => `<li><span>Técnico Laboral en ${esc(p.nombre)}</span><small>Res. ${esc(p.resolucion)}</small></li>`).join('');
+        .map((p) => `<li><span>${esc(nombreCurso(p))}</span><small>${[p.resolucion ? `Res. ${esc(p.resolucion)}` : 'Curso corto', esc(duracionTexto(p))].filter(Boolean).join(' · ')}</small></li>`).join('');
 }
 
 let perfilCache = null;
@@ -1844,8 +1868,8 @@ async function cargarDatos() {
         dato('Teléfono', esc(perfil.telefono || 'Sin registrar'));
     $('fila-academicos').style.display = perfil.rol === 'Estudiante' ? '' : 'none';
     $('datos-academicos').innerHTML =
-        dato('Programa', perfil.programa ? esc('Técnico Laboral en ' + perfil.programa.nombre) : 'Sin asignar') +
-        dato('Resolución del programa', perfil.programa ? esc(perfil.programa.resolucion) : '-') +
+        dato('Programa', perfil.programa ? esc(perfil.programa.nombreOficial) : 'Sin asignar') +
+        dato('Resolución del programa', perfil.programa?.resolucion ? esc(perfil.programa.resolucion) : '-') +
         dato('Periodo actual', esc(periodoActual));
     $('datos-cuenta').innerHTML = dato('Usuario', esc(perfil.username)) + dato('Rol', esc(perfil.rol)) + dato('Cuenta creada', esc(fecha(perfil.creado)));
 }
@@ -1899,19 +1923,29 @@ async function cargarHistoria() {
 
 async function cargarPrograma() {
     const [{ perfil }, { asignaturas }] = await Promise.all([api('/api/perfil'), api('/api/notas')]);
-    if (!perfil.programa) {
+    const pr = perfil.programa;
+    if (!pr) {
         $('programa-datos').innerHTML = dato('Programa', 'Sin asignar');
-        $('programa-asignaturas').innerHTML = '<p class="texto-sec">Todavía no estás inscrito en un programa técnico. La secretaría lo asigna al matricularte.</p>';
+        $('programa-asignaturas').innerHTML = '<p class="texto-sec">Todavía no estás inscrito en un programa. La secretaría lo asigna al matricularte.</p>';
         return;
     }
-    $('programa-datos').innerHTML =
-        dato('Nombre', esc('Técnico Laboral en ' + perfil.programa.nombre)) +
-        dato('Resolución', esc(perfil.programa.resolucion));
-    // Estado más reciente de cada asignatura del programa (las notas vienen ordenadas del periodo más nuevo al más viejo)
+    $('programa-datos').innerHTML = dato('Nombre', esc(pr.nombreOficial)) +
+        (pr.resolucion ? dato('Resolución', esc(pr.resolucion)) : '') +
+        (pr.duracion_meses ? dato('Duración', esc(duracionTexto(pr))) : '') +
+        (pr.modalidad ? dato('Modalidad', esc(pr.modalidad)) : '') + (pr.horario ? dato('Horario', esc(pr.horario)) : '');
+    // Estado más reciente de cada asignatura (las notas vienen ordenadas del periodo más nuevo al más viejo)
     const estado = (nombre) => (asignaturas.find((a) => a.nombre === nombre) || {}).estado || 'No matriculada';
-    $('programa-asignaturas').innerHTML = perfil.programa.asignaturas.length
-        ? `<ul class="lista-cursos">${perfil.programa.asignaturas.map((n) => `<li><span>${esc(n)}</span>${badgeNota(estado(n))}</li>`).join('')}</ul>`
+    $('programa-asignaturas').innerHTML = pr.malla.length ? mallaHtml(pr, (n) => badgeNota(estado(n)))
         : '<p class="texto-sec">CEPDECO aún no ha cargado las asignaturas de este programa.</p>';
+}
+// Duración legible: "18 meses (3 semestres)" o "10 meses"
+const duracionTexto = (p) => p.duracion_meses ? `${p.duracion_meses} meses${p.unidad === 'semestre' ? ` (${Math.round(p.duracion_meses / 6)} semestres)` : ''}` : '';
+const nivelTexto = (p, n) => (p.unidad === 'mes' ? `Mes ${n}` : `Semestre ${n}`);
+// Malla agrupada por semestre (técnicos) o por mes (Belleza); extra(nombre) agrega algo a la derecha de cada asignatura
+function mallaHtml(p, extra) {
+    const niveles = [...new Set(p.malla.map((m) => m.nivel))].sort((a, b) => a - b);
+    return niveles.map((n) => `<p class="texto-sec" style="margin-top:12px"><strong>${nivelTexto(p, n)}</strong></p>
+        <ul class="lista-cursos">${p.malla.filter((m) => m.nivel === n).map((m) => `<li><span>${esc(m.nombre)}</span>${extra ? extra(m.nombre) : ''}</li>`).join('')}</ul>`).join('');
 }
 
 // ---- Archivos Excel: descargar y subir con la sesión ----
@@ -2106,20 +2140,45 @@ async function verPdf(codigo) {
 }
 
 // ---- Pagos ----
-const ESTADOS = { ACCEPTED: ['Paz y salvo', 'status-paid'], PENDING: ['Pendiente', 'status-pending'], REJECTED: ['Rechazado', 'status-failed'] };
+const ESTADOS = { ACCEPTED: ['Aprobado', 'status-paid'], PENDING: ['Pendiente', 'status-pending'], REJECTED: ['Rechazado', 'status-failed'], ANULADO: ['Anulado', 'status-none'] };
 
 async function cargarPagos() {
-    const { transacciones, precio, pagoDisponible } = await api('/api/pagos/estado');
+    const [{ transacciones, precio, pagoDisponible }, m] = await Promise.all([api('/api/pagos/estado'), api('/api/matricula')]);
     $('pago-estado').innerHTML = `Valor: $${Number(precio).toLocaleString('es-CO')} COP` +
         (pagoDisponible ? ' · <strong>Ya tienes un pago aprobado sin usar: puedes generar tu certificado.</strong>' : '');
     $('pay-body').innerHTML = transacciones.length
         ? transacciones.map((t) => {
             const [txt, cls] = ESTADOS[t.estado] || [t.estado, 'status-pending'];
-            return `<tr><td>${esc(t.referencia_pago)}</td><td class="num">$${Number(t.monto).toLocaleString('es-CO')} COP</td>
+            return `<tr><td>${t.tipo === 'MATRICULA' ? 'Módulos' : 'Certificado'}</td><td>${esc(t.referencia_pago)}</td><td class="num">$${Number(t.monto).toLocaleString('es-CO')} COP</td>
                 <td><span class="badge-status ${cls}">${txt}${t.usado ? ' · usado' : ''}</span></td>
-                <td>${new Date(t.created_at).toLocaleString('es-CO')}</td></tr>`;
+                <td>${new Date(t.created_at).toLocaleString('es-CO')}</td>
+                <td>${['ACCEPTED', 'ANULADO'].includes(t.estado) ? `<button type="button" class="btn btn-secondary btn-sm" onclick="verRecibo(${t.id})">Recibo PDF</button>` : ''}</td></tr>`;
         }).join('')
-        : vacio(4, 'Sin pagos todavía.');
+        : vacio(6, 'Sin pagos todavía.');
+    // Módulos: lo que debe y las 3 formas de pagar (los valores los calcula el servidor)
+    $('mat-cobros').innerHTML = m.cobros.length ? m.cobros.map((c) => {
+        const est = c.saldo <= 0 ? 'PAZ_Y_SALVO' : !c.exigible ? null : c.dias < 0 ? 'PLAZO_VENCIDO' : c.dias <= 7 ? 'POR_VENCER' : 'ABONO_PARCIAL';
+        return `<tr><td>${esc(c.concepto)}</td><td class="num">${COP(c.valor_total)}</td><td class="num">${COP(c.saldo)}</td>
+            <td>${fechaCorta(c.fecha_limite_pago)}</td>
+            <td>${est ? `<span class="est-pago est-${est}">${est === 'PAZ_Y_SALVO' ? 'Pagado' : ESTADOS_PAGO[est]}</span>` : '<span class="celda-sec">Próximo</span>'}</td></tr>`;
+    }).join('') : vacio(5, 'Todavía no tienes módulos registrados. Pregunta en Secretaría.');
+    $('mat-resumen').textContent = !m.cobros.length ? '' : m.saldoTotal <= 0 ? 'Estás al día con todos tus módulos.'
+        : `Te falta ${COP(m.saldoExigible)} de los módulos ya iniciados (${COP(m.saldoTotal)} en total). Cada módulo vale ${COP(m.precioModulo)} y puedes pagarlo de a ${COP(m.cuotaMinima)} por semana.`;
+    const o = m.opciones;
+    const boton = (op, titulo, valor, sub) => `<div class="kpi"><small>${titulo}</small><strong>${COP(valor)}</strong><span>${sub}</span>
+        <button type="button" class="btn btn-primary btn-sm" style="margin-top:10px" onclick="pagar(this, 'matricula', '${op}')">Pagar ${COP(valor)}</button></div>`;
+    $('mat-opciones').innerHTML = !o ? '' :
+        boton('cuota', 'Cuota semanal', o.cuota, 'Abona de a poco') +
+        (o.modulo !== o.cuota ? boton('modulo', 'Módulo pendiente', o.modulo, esc(m.proximo.concepto)) : '') +
+        (o.total !== o.modulo ? boton('total', 'Todo el curso', o.total, 'Quedas a paz y salvo') : '');
+}
+
+async function verRecibo(id) {
+    try {
+        const res = await fetch(`/api/recibos/${id}.pdf`, { headers: { Authorization: 'Bearer ' + token } });
+        if (!res.ok) throw new Error('No se pudo abrir el recibo');
+        window.open(URL.createObjectURL(await res.blob()), '_blank');
+    } catch (e) { msg(e.message, false); }
 }
 
 // El script de ePayco solo se descarga al pagar: así ePayco no recibe datos de quien solo consulta el portal
@@ -2132,13 +2191,13 @@ const cargarEpayco = () => epaycoListo ??= new Promise((ok, falla) => {
     document.head.appendChild(s);
 });
 
-const pagar = (btn) => conCarga(btn, async () => {
+const pagar = (btn, concepto, opcion) => conCarga(btn, async () => {
     try {
-        const [p] = await Promise.all([api('/api/pagos/iniciar', { method: 'POST' }), cargarEpayco()]);
+        const [p] = await Promise.all([api('/api/pagos/iniciar', { method: 'POST', body: { concepto, opcion } }), cargarEpayco()]);
         const handler = ePayco.checkout.configure({ key: p.publicKey, test: p.test !== false });
         handler.open({
-            name: 'Expedición Certificado Académico',
-            description: 'Certificado de Estudios CEPDECO',
+            name: concepto === 'matricula' ? 'Pago de módulos CEPDECO' : 'Expedición Certificado Académico',
+            description: p.descripcion,
             invoice: p.referencia,
             currency: 'cop',
             amount: String(p.monto),
@@ -2162,14 +2221,14 @@ async function confirmarPago() {
         const r = await api('/api/pagos/confirmar', { method: 'POST', body: { ref_payco: refPayco } });
         history.replaceState({}, '', location.pathname);
         const ok = r.estado === 'ACCEPTED';
-        msg(ok ? 'Pago aprobado. Ya puedes generar tu certificado.' : 'Estado del pago: ' + r.estado, ok);
+        msg(ok ? 'Pago aprobado. Tu recibo ya está en "Mis recibos de pago".' : 'Estado del pago: ' + r.estado, ok);
         irA('recibos');
     } catch (e) { msg(e.message, false); }
 }
 
 // ---- Administración ----
 const opt = (list, label) => list.map((x) => `<option value="${x.id}">${esc(label(x))}</option>`).join('');
-const nombreCurso = (p) => `Técnico Laboral en ${p.nombre}`;
+const nombreCurso = (p) => (p.tipo === 'CURSO' ? p.nombre : `Técnico Laboral en ${p.nombre}`);
 let admData = { usuarios: [], asignaturas: [], programas: [] };
 
 // Al escoger estudiante se propone su curso actual
@@ -2182,8 +2241,16 @@ function cursoDelEstudiante() {
 // Con curso: sus asignaturas + las generales, y la opción de matricular todas
 function filtrarAsignaturas() {
     const curso = $('nm-curso').value;
-    const lista = admData.asignaturas.filter((a) => !curso || !a.programa_id || String(a.programa_id) === curso);
-    $('nm-asig').innerHTML = (curso ? '<option value="">Todas las asignaturas del curso</option>' : '') + opt(lista, (a) => a.nombre);
+    const p = admData.programas.find((x) => String(x.id) === curso);
+    const lista = admData.asignaturas.filter((a) => !curso || a.programas.some((x) => String(x.id) === curso));
+    $('nm-asig').innerHTML = (curso ? `<option value="">Todas las del ${p.unidad === 'mes' ? 'mes' : 'semestre'} elegido</option>` : '') + opt(lista, (a) => a.nombre);
+    // Semestre (técnicos: 1 a 3) o mes (Belleza: 1 a 10) para matricular el bloque completo
+    const maxNivel = p ? Math.max(1, ...admData.asignaturas.flatMap((a) => a.programas.filter((x) => x.id === p.id).map((x) => x.nivel))) : 0;
+    $('nm-nivel-campo').hidden = !p;
+    if (p) {
+        $('nm-nivel-txt').textContent = p.unidad === 'mes' ? 'Mes' : 'Semestre';
+        $('nm-nivel').innerHTML = Array.from({ length: maxNivel }, (_, i) => `<option value="${i + 1}">${nivelTexto(p, i + 1)}</option>`).join('');
+    }
 }
 
 async function cargarAdmin() {
@@ -2197,17 +2264,16 @@ async function cargarAdmin() {
     const { usuarios, programas, periodoActual, pagoManual } = admData;
     $('na-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(usuarios.filter((u) => u.rol === 'Docente'), (u) => u.nombre_completo);
     $('na-programa').innerHTML = '<option value="">(general, sin curso)</option>' + opt(programas, nombreCurso);
-    $('nu-programa').innerHTML = '<option value="">(sin programa)</option>' + opt(programas, (p) => `${p.nombre} (Res. ${p.resolucion})`);
+    $('nu-programa').innerHTML = '<option value="">(sin programa)</option>' + opt(programas, (p) => (p.resolucion ? `${p.nombre} (Res. ${p.resolucion})` : p.nombre));
     $('nm-curso').innerHTML = '<option value="">(sin curso, solo una asignatura)</option>' + opt(programas, nombreCurso);
     filtrarEstudiantes('nm-buscar', 'nm-est', cursoDelEstudiante);
     if (!$('nm-periodo').value) $('nm-periodo').value = periodoActual;
-    $('adm-cursos').innerHTML = programas.map((p) => `<tr><td>${esc(nombreCurso(p))}</td><td>${esc(p.resolucion)}</td>
+    $('adm-cursos').innerHTML = programas.map((p) => `<tr><td>${esc(nombreCurso(p))}<span class="sub">${esc(duracionTexto(p))}</span></td><td>${esc(p.resolucion || 'Curso corto')}</td>
         <td class="num">${p.estudiantes}</td><td class="num">${p.asignaturas}</td></tr>`).join('');
     $('adm-pago').style.display = pagoManual ? 'block' : 'none';
     $('adm-pago-off').style.display = pagoManual ? 'none' : 'block';
     filtrarEstudiantes('pm-buscar', 'pm-est');
     const docentes = usuarios.filter((u) => u.rol === 'Docente');
-    $('ea-programa').innerHTML = '<option value="">(general, sin curso)</option>' + opt(programas, nombreCurso);
     $('ea-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(docentes, (u) => `${u.nombre_completo} (${u.username})`);
     const periodos = [...new Set(admMatriculas.map((m) => m.periodo))].sort().reverse();
     const perPrev = $('mt-periodo').value;
@@ -2363,8 +2429,8 @@ function descargarClavesLote() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const crearAsignatura = (btn) => accionAdmin(btn, '/api/admin/asignaturas', { nombre: $('na-nombre').value, docente_id: $('na-docente').value || null, programa_id: $('na-programa').value || null });
-const matricular = (btn) => accionAdmin(btn, '/api/admin/matriculas', { estudiante_id: $('nm-est').value, programa_id: $('nm-curso').value || null, asignatura_id: $('nm-asig').value || null, periodo: $('nm-periodo').value });
+const crearAsignatura = (btn) => accionAdmin(btn, '/api/admin/asignaturas', { nombre: $('na-nombre').value, docente_id: $('na-docente').value || null, programa_id: $('na-programa').value || null, nivel: $('na-nivel').value });
+const matricular = (btn) => accionAdmin(btn, '/api/admin/matriculas', { estudiante_id: $('nm-est').value, programa_id: $('nm-curso').value || null, asignatura_id: $('nm-asig').value || null, nivel: $('nm-nivel').value, periodo: $('nm-periodo').value });
 // ---- Buscar estudiantes (matrícula y pagos manuales) ----
 const docTexto = (u) => (u.documento ? `${u.tipo_documento || ''} ${u.documento}`.trim() : '');
 const etiquetaEstudiante = (u) => [u.nombre_completo, docTexto(u) || 'sin documento', u.username].join(' · ');
@@ -2417,7 +2483,7 @@ $('car-chips').addEventListener('click', (e) => {
 async function cargarCartera() {
     const [d] = await Promise.all([api('/api/gerente/cartera'), cargarChart()]);
     carData = d;
-    const filas = d.filas.filter((f) => f.cartera_id);
+    const filas = d.filas.filter((f) => f.tiene_cobros);
     $('car-sub').textContent = `Estado de pago de las matrículas y rendimiento académico del periodo ${d.periodo}. Alerta de deserción: promedio menor a ${d.notaMinima} o plazo de pago vencido.`;
     const llenar = (id, campo) => {
         const prev = $(id).value;
@@ -2434,7 +2500,7 @@ function filasCartera() {
     const q = sinTildes($('car-buscar').value).trim();
     const qNum = q.replace(/\D/g, '');
     const [prog, jor, mun, alerta] = [$('car-programa').value, $('car-jornada').value, $('car-municipio').value, $('car-alerta').checked];
-    return carData.filas.filter((f) => f.cartera_id &&
+    return carData.filas.filter((f) => f.tiene_cobros &&
         (!carEstado || f.estado_pago === carEstado) && (!prog || f.programa === prog) && (!jor || f.jornada === jor) &&
         (!mun || f.municipio === mun) && (!alerta || f.alerta) &&
         (!q || sinTildes(f.nombre).includes(q) || (qNum.length >= 3 && String(f.documento || '').includes(qNum))));
@@ -2449,7 +2515,7 @@ function etiquetaPlazo(f) {
 
 function mensajeWhatsApp(f) {
     return `Hola ${f.nombre}, te saluda la Secretaría Académica de CEPDECO. Te recordamos que tu matrícula del programa ` +
-        `Técnico Laboral en ${f.programa || 'tu programa'} tiene un saldo pendiente de ${COP(f.saldo)}, con fecha límite de pago ` +
+        `${f.programa ? (f.programa_tipo === 'CURSO' ? f.programa : `Técnico Laboral en ${f.programa}`) : 'tu programa'} tiene un saldo pendiente de ${COP(f.saldo)}, con fecha límite de pago ` +
         `el ${fechaCorta(f.fecha_limite_pago)}. Puedes enviarnos por este medio el soporte de pago o escribirnos para acordar ` +
         `la forma de pago. ¡Gracias por ser parte de CEPDECO!`;
 }
@@ -2612,11 +2678,12 @@ async function inactivarCuenta(btn, id) {
     if (ok) accionCuenta(btn, `/api/gerente/cuentas/${id}/estado`, { estado: 'INACTIVO_RETIRADO', motivo: $('cf-motivo').value });
 }
 
-// ---- Secretaría / Admin: abonos de matrícula ----
+// ---- Secretaría / Admin: pagos de matrícula ----
 let abData = null;
+let abMat = null;
 async function cargarAbonos() {
     abData = await api('/api/gerente/cartera');
-    $('ab-sub').textContent = `Periodo ${abData.periodo}. Registra el valor de la matrícula y los abonos que entrega cada estudiante. Cada abono queda guardado con tu nombre.`;
+    if (!$('ab-desde').value) { const d = new Date(); $('ab-desde').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
     filtrarAbonos();
 }
 function filtrarAbonos() {
@@ -2629,45 +2696,35 @@ function filtrarAbonos() {
     if (lista.some((f) => String(f.id) === prev)) $('ab-est').value = prev;
     mostrarAbono();
 }
-function mostrarAbono() {
-    const f = abData && abData.filas.find((x) => String(x.id) === $('ab-est').value);
-    const kpi = (t, v) => `<div class="kpi"><small>${t}</small><strong>${v}</strong></div>`;
-    $('ab-resumen').innerHTML = !f ? '' : !f.cartera_id ? kpi('Matrícula del periodo', 'Sin registrar')
-        : kpi('Valor total', COP(f.valor_total)) + kpi('Pagado', COP(f.pagado)) + kpi('Falta por pagar', COP(f.saldo)) +
-          kpi('Fecha límite', fechaCorta(f.fecha_limite_pago)) + `<div class="kpi"><small>Estado</small><strong><span class="est-pago est-${f.estado_pago}">${ESTADOS_PAGO[f.estado_pago]}</span></strong></div>`;
-    cargarHistorialAbonos(f);
-    $('ab-valor').value = f && f.cartera_id ? f.valor_total : '';
-    $('ab-fecha').value = f && f.cartera_id ? f.fecha_limite_pago : '';
-}
-async function cargarHistorialAbonos(f) {
-    if (!f || !f.cartera_id) { $('ab-historial').innerHTML = vacio(5, 'Sin matrícula registrada en este periodo'); return; }
+async function mostrarAbono() {
+    const id = $('ab-est').value;
+    if (!id) { $('ab-resumen').innerHTML = ''; $('ab-cobros').innerHTML = ''; $('ab-historial').innerHTML = ''; return; }
     try {
-        const { abonos } = await api(`/api/cartera/${f.cartera_id}/abonos`);
-        if (String(f.id) !== $('ab-est').value) return; // cambió de estudiante mientras cargaba
+        const m = await api(`/api/estudiantes/${id}/matricula`);
+        if ($('ab-est').value !== id) return; // cambió de estudiante mientras cargaba
+        abMat = m;
+        const kpi = (t, v) => `<div class="kpi"><small>${t}</small><strong>${v}</strong></div>`;
+        $('ab-resumen').innerHTML = !m.cobros.length ? kpi('Módulos', 'Sin registrar')
+            : kpi('Falta (módulos iniciados)', COP(m.saldoExigible)) + kpi('Falta (todo el curso)', COP(m.saldoTotal)) +
+              kpi('Próximo vencimiento', m.proximo ? `${fechaCorta(m.proximo.fecha_limite_pago)}` : 'Al día');
+        $('ab-cobros').innerHTML = m.cobros.length ? m.cobros.map((c) => `<tr><td>${esc(c.concepto)}</td><td class="num">${COP(c.valor_total)}</td>
+            <td class="num">${COP(c.saldo)}</td><td>${fechaCorta(c.fecha_limite_pago)}</td></tr>`).join('') : vacio(4, 'Sin módulos: créalos abajo');
         const admin = user.rol === 'Administrador';
-        $('ab-historial').innerHTML = abonos.length ? abonos.map((a) => `<tr>
-            <td>${fechaCorta(a.fecha)}</td><td class="num">${COP(a.monto)}</td><td>${esc(a.nota || '-')}</td><td>${esc(a.registrado_por || '-')}</td>
-            <td>${admin ? `<button type="button" class="btn btn-secondary btn-sm" onclick="anularAbono(this, ${a.id}, ${a.monto})">Anular</button>` : ''}</td></tr>`).join('')
-            : vacio(5, 'Todavía no hay abonos');
+        $('ab-historial').innerHTML = m.pagos.length ? m.pagos.map((pg) => `<tr>
+            <td>${new Date(pg.created_at).toLocaleDateString('es-CO')}${pg.estado === 'ANULADO' ? ' <span class="est-pago est-INACTIVO_RETIRADO">Anulado</span>' : ''}</td>
+            <td class="num">${COP(pg.monto)}</td><td>${esc(pg.medio)}${pg.ref_epayco ? `<span class="celda-sec">Ref. ${esc(pg.ref_epayco)}</span>` : ''}</td>
+            <td>${esc(pg.aplicado_a || '-')}</td><td>${esc(pg.registrado_por || (pg.medio === 'ePayco' ? 'Pago en línea' : '-'))}</td>
+            <td><div class="acciones-fila"><button type="button" class="btn btn-secondary btn-sm" onclick="verRecibo(${pg.id})">Recibo PDF</button>
+                ${admin && pg.estado === 'ACCEPTED' && pg.medio !== 'ePayco' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="anularPago(this, ${pg.id}, ${pg.monto})">Anular</button>` : ''}</div></td></tr>`).join('')
+            : vacio(6, 'Todavía no hay pagos');
     } catch (e) { msg(e.message, false); }
 }
-async function anularAbono(btn, id, monto) {
-    const f = abData.filas.find((x) => String(x.id) === $('ab-est').value);
-    const ok = await confirmar('Anular abono',
-        `¿Seguro que deseas anular el abono de <strong>${COP(monto)}</strong> de <strong>${esc(f.nombre)}</strong>?<br>
-         Su saldo pendiente subirá en ese valor. Esta acción no se puede deshacer.`, 'Sí, anular abono');
-    if (!ok) return;
-    await conCarga(btn, async () => {
-        try { msg((await api(`/api/cartera/abonos/${id}`, { method: 'DELETE' })).message); await cargarAbonos(); }
-        catch (e) { msg(e.message, false); }
-    });
-}
-async function guardarMatricula(btn) {
+async function crearModulos(btn) {
     const id = $('ab-est').value;
     if (!id) return msg('Elige un estudiante', false);
     await conCarga(btn, async () => {
         try {
-            const r = await api('/api/cartera', { method: 'POST', body: { estudiante_id: id, valor_total: $('ab-valor').value, fecha_limite_pago: $('ab-fecha').value } });
+            const r = await api(`/api/estudiantes/${id}/modulos`, { method: 'POST', body: { modulos: $('ab-cant').value, desde: $('ab-desde').value, dia_pago: $('ab-dia').value, valor: $('ab-valor').value } });
             msg(r.message); await cargarAbonos();
         } catch (e) { msg(e.message, false); }
     });
@@ -2675,18 +2732,29 @@ async function guardarMatricula(btn) {
 async function registrarAbono(btn) {
     const f = abData.filas.find((x) => String(x.id) === $('ab-est').value);
     if (!f) return msg('Elige un estudiante', false);
-    if (!f.cartera_id) return msg('Primero guarda la matrícula del periodo de este estudiante', false);
+    if (!abMat || !abMat.cobros.length) return msg('Primero crea los módulos de este estudiante', false);
     const monto = Number($('ab-monto').value);
-    if (!(monto > 0)) return msg('Escribe el monto del abono', false);
-    const ok = await confirmar('Confirmar abono',
-        `¿Registrar un abono de <strong>${COP(monto)}</strong> a <strong>${esc(f.nombre)}</strong> (${esc(docTexto(f) || 'sin documento')})?<br>
-         Saldo actual: ${COP(f.saldo)}. Quedará registrado a tu nombre.`, 'Sí, registrar abono');
+    if (!(monto > 0)) return msg('Escribe el monto del pago', false);
+    const ok = await confirmar('Confirmar pago',
+        `¿Registrar un pago de <strong>${COP(monto)}</strong> (${esc($('ab-medio').value)}) a <strong>${esc(f.nombre)}</strong> (${esc(docTexto(f) || 'sin documento')})?<br>
+         Debe en total: ${COP(abMat.saldoTotal)}. Quedará registrado a tu nombre y se generará su recibo.`, 'Sí, registrar pago');
     if (!ok) return;
     await conCarga(btn, async () => {
         try {
-            const r = await api(`/api/cartera/${f.cartera_id}/abonos`, { method: 'POST', body: { monto, nota: $('ab-nota').value } });
+            const r = await api(`/api/estudiantes/${f.id}/pagos`, { method: 'POST', body: { monto, medio: $('ab-medio').value, nota: $('ab-nota').value } });
             msg(r.message); $('ab-monto').value = ''; $('ab-nota').value = ''; await cargarAbonos();
         } catch (e) { msg(e.message, false); }
+    });
+}
+async function anularPago(btn, id, monto) {
+    const f = abData.filas.find((x) => String(x.id) === $('ab-est').value);
+    const ok = await confirmar('Anular pago',
+        `¿Seguro que deseas anular el pago de <strong>${COP(monto)}</strong> de <strong>${esc(f.nombre)}</strong>?<br>
+         Lo que debe subirá en ese valor y el recibo quedará marcado como anulado. Esta acción no se puede deshacer.`, 'Sí, anular pago');
+    if (!ok) return;
+    await conCarga(btn, async () => {
+        try { msg((await api(`/api/pagos/${id}`, { method: 'DELETE' })).message); await cargarAbonos(); }
+        catch (e) { msg(e.message, false); }
     });
 }
 
@@ -2719,11 +2787,10 @@ const pagoManual = async (btn) => {
 let admMatriculas = [];
 function renderAsignaturas() {
     const q = sinTildes($('as-buscar').value).trim();
-    const cursos = new Map(admData.programas.map((p) => [p.id, p.nombre]));
-    const lista = admData.asignaturas.filter((a) => !q || sinTildes([a.nombre, cursos.get(a.programa_id), a.docente].join(' ')).includes(q));
+    const lista = admData.asignaturas.filter((a) => !q || sinTildes([a.nombre, cursosDe(a), a.docente].join(' ')).includes(q));
     $('as-conteo').textContent = q ? `${lista.length} de ${admData.asignaturas.length} asignaturas` : `${admData.asignaturas.length} asignaturas`;
     $('adm-asignaturas').innerHTML = lista.length
-        ? lista.map((a) => `<tr><td>${esc(a.nombre)}</td><td>${esc(cursos.get(a.programa_id) || 'General')}</td>
+        ? lista.map((a) => `<tr><td>${esc(a.nombre)}</td><td>${esc(cursosDe(a) || 'Sin curso')}</td>
             <td>${a.docente ? esc(a.docente) : '<span class="texto-cambios con-error">Sin docente</span>'}</td><td class="num">${a.estudiantes ?? '-'}</td>
             <td><button type="button" class="btn btn-secondary btn-sm" onclick="editarAsignatura(${a.id})" aria-label="Editar ${esc(a.nombre)}">Editar</button></td></tr>`).join('')
         : vacio(5, 'Ninguna asignatura coincide con la búsqueda.');
@@ -2742,6 +2809,8 @@ function renderMatriculas() {
         : vacio(6, admMatriculas.length ? 'Ninguna matrícula coincide con la búsqueda.' : 'Aún no hay matrículas.');
 }
 
+// "Auxiliar en Enfermería (Semestre 1) · Curso de Belleza (Mes 1)"
+const cursosDe = (a) => a.programas.map((x) => { const p = admData.programas.find((y) => y.id === x.id); return p ? `${p.nombre} (${nivelTexto(p, x.nivel)})` : ''; }).join(' · ');
 let editandoAsig = null;
 function editarAsignatura(id) {
     const a = admData.asignaturas.find((x) => x.id === id);
@@ -2749,7 +2818,7 @@ function editarAsignatura(id) {
     editandoAsig = id;
     $('ea-sub').textContent = `${a.estudiantes ?? 0} estudiante(s) matriculado(s)`;
     $('ea-nombre').value = a.nombre;
-    $('ea-programa').value = a.programa_id || '';
+    $('ea-cursos').textContent = a.programas.length ? `Cursos: ${cursosDe(a)}` : 'Sin curso asignado';
     $('ea-docente').value = a.docente_id || '';
     $('dlg-asig').showModal();
     $('ea-nombre').focus();
@@ -2757,7 +2826,7 @@ function editarAsignatura(id) {
 
 const guardarAsignatura = (btn) => conCarga(btn, async () => {
     try {
-        const r = await api('/api/admin/asignaturas/' + editandoAsig, { method: 'PUT', body: { nombre: $('ea-nombre').value, programa_id: $('ea-programa').value || null, docente_id: $('ea-docente').value || null } });
+        const r = await api('/api/admin/asignaturas/' + editandoAsig, { method: 'PUT', body: { nombre: $('ea-nombre').value, docente_id: $('ea-docente').value || null } });
         $('dlg-asig').close();
         msg(r.message);
         await cargarAdmin();

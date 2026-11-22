@@ -21,6 +21,11 @@ if (urlPublica && !/^https?:\/\/[^\s/]+/.test(urlPublica)) {
 }
 const PUBLIC_URL = (urlPublica || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 const PRECIO_CERTIFICADO = 25000;
+// Nombre oficial del programa: solo los técnicos laborales con resolución llevan "Técnico Laboral en"
+const nombrePrograma = (nombre, tipo) => (tipo === 'CURSO' ? nombre : `Técnico Laboral en ${nombre}`);
+// Matrícula por módulos: 1 módulo = 1 mes. Se puede pagar completo o de a cuotas (mínimo una cuota por pago).
+const PRECIO_MODULO = 100000;
+const CUOTA_MINIMA = 25000;
 const LICENCIA = 'Resolución 002844';
 // Datos del RUT de CEPDECO
 const RAZON_SOCIAL = 'Corporación Educativa para el Desarrollo de Colombia LTDA';
@@ -172,7 +177,7 @@ function safeEqual(a, b) {
 
 // Municipio de origen y jornada (solo estudiantes; para el análisis de Gerencia). Vacío = sin registrar.
 const MUNICIPIOS = ['Valledupar', 'Agustín Codazzi', 'La Paz', 'San Diego', 'Manaure', 'Becerril'];
-const JORNADAS = ['Mañana', 'Tarde', 'Sabatino', 'Nocturno'];
+const JORNADAS = ['Mañana', 'Tarde', 'Sabatino', 'Nocturno', 'Dominical'];
 function validarOrigen(b, errores) {
     const municipio = String(b.municipio ?? '').trim() || null;
     const jornada = String(b.jornada ?? '').trim() || null;
@@ -266,7 +271,12 @@ app.get('/api/config', (req, res) => res.json({ demo: MODO_DEMO }));
 
 // Información pública: cursos que ofrece CEPDECO (para el inicio y el login)
 app.get('/api/programas', async (req, res) => {
-    const r = await db.query('SELECT id, nombre, resolucion FROM programas ORDER BY nombre');
+    const r = await db.query(
+        `SELECT p.id, p.nombre, p.resolucion, p.tipo, p.duracion_meses, p.unidad, p.modalidad, p.horario,
+                COALESCE((SELECT json_agg(json_build_object('nivel', pa.nivel, 'nombre', a.nombre) ORDER BY pa.nivel, a.nombre)
+                          FROM programa_asignaturas pa JOIN asignaturas a ON a.id = pa.asignatura_id WHERE pa.programa_id = p.id), '[]') AS malla
+         FROM programas p ORDER BY p.tipo DESC, p.nombre`
+    );
     res.json({ success: true, programas: r.rows });
 });
 
@@ -274,7 +284,7 @@ app.get('/api/programas', async (req, res) => {
 app.get('/api/perfil', auth, async (req, res) => {
     const r = await db.query(
         `SELECT u.username, u.nombre_completo, u.email, u.created_at, u.tipo_documento, u.documento, u.telefono, r.nombre AS rol,
-                p.id AS programa_id, p.nombre AS programa, p.resolucion AS programa_resolucion
+                p.id AS programa_id, p.nombre AS programa, p.resolucion AS programa_resolucion, p.tipo, p.duracion_meses, p.unidad, p.modalidad, p.horario
          FROM usuarios u JOIN roles r ON r.id = u.rol_id
          LEFT JOIN programas p ON p.id = u.programa_id
          WHERE u.id = $1`,
@@ -282,8 +292,10 @@ app.get('/api/perfil', auth, async (req, res) => {
     );
     const u = r.rows[0];
     if (!u) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
-    const asignaturas = u.programa_id
-        ? (await db.query('SELECT nombre FROM asignaturas WHERE programa_id = $1 ORDER BY nombre', [u.programa_id])).rows.map((a) => a.nombre)
+    const malla = u.programa_id
+        ? (await db.query(
+            `SELECT pa.nivel, a.nombre FROM programa_asignaturas pa JOIN asignaturas a ON a.id = pa.asignatura_id
+             WHERE pa.programa_id = $1 ORDER BY pa.nivel, a.nombre`, [u.programa_id])).rows
         : [];
     res.json({
         success: true,
@@ -296,7 +308,8 @@ app.get('/api/perfil', auth, async (req, res) => {
             telefono: u.telefono,
             rol: u.rol,
             creado: u.created_at,
-            programa: u.programa_id ? { nombre: u.programa, resolucion: u.programa_resolucion, asignaturas } : null
+            programa: u.programa_id ? { nombre: u.programa, nombreOficial: nombrePrograma(u.programa, u.tipo), resolucion: u.programa_resolucion,
+                tipo: u.tipo, duracion_meses: u.duracion_meses, unidad: u.unidad, modalidad: u.modalidad, horario: u.horario, malla } : null
         },
         periodoActual: periodoActual()
     });
@@ -505,15 +518,17 @@ app.get('/api/admin/resumen', auth, rol('Administrador'), async (req, res) => {
          LEFT JOIN programas p ON p.id = u.programa_id ORDER BY u.id`
     );
     const asignaturas = await db.query(
-        `SELECT a.id, a.nombre, a.programa_id, a.docente_id, u.nombre_completo AS docente,
+        `SELECT a.id, a.nombre, a.docente_id, u.nombre_completo AS docente,
+                COALESCE((SELECT json_agg(json_build_object('id', pa.programa_id, 'nivel', pa.nivel)) FROM programa_asignaturas pa
+                          WHERE pa.asignatura_id = a.id), '[]') AS programas,
                 (SELECT COUNT(*) FROM matriculas m WHERE m.asignatura_id = a.id)::int AS estudiantes
          FROM asignaturas a LEFT JOIN usuarios u ON u.id = a.docente_id ORDER BY a.nombre`
     );
     const programas = await db.query(
-        `SELECT p.id, p.nombre, p.resolucion,
+        `SELECT p.id, p.nombre, p.resolucion, p.tipo, p.duracion_meses, p.unidad,
                 (SELECT COUNT(*) FROM usuarios u WHERE u.programa_id = p.id)::int AS estudiantes,
-                (SELECT COUNT(*) FROM asignaturas a WHERE a.programa_id = p.id)::int AS asignaturas
-         FROM programas p ORDER BY p.nombre`
+                (SELECT COUNT(*) FROM programa_asignaturas pa WHERE pa.programa_id = p.id)::int AS asignaturas
+         FROM programas p ORDER BY p.tipo DESC, p.nombre`
     );
     res.json({
         success: true,
@@ -743,7 +758,7 @@ app.post('/api/admin/usuarios/lote', auth, rol('Administrador'), subirExcel, asy
             if (r.periodo) {
                 await cliente.query(
                     `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
-                     SELECT $1, a.id, $3 FROM asignaturas a WHERE a.programa_id = $2 ON CONFLICT DO NOTHING`,
+                     SELECT $1, pa.asignatura_id, $3 FROM programa_asignaturas pa WHERE pa.programa_id = $2 AND pa.nivel = 1 ON CONFLICT DO NOTHING`,
                     [id, r.programa.id, r.periodo]
                 );
             }
@@ -768,7 +783,7 @@ async function listaMatriculas() {
          FROM matriculas m
          JOIN usuarios e ON e.id = m.estudiante_id
          JOIN asignaturas a ON a.id = m.asignatura_id
-         LEFT JOIN programas p ON p.id = a.programa_id
+         LEFT JOIN programas p ON p.id = e.programa_id
          LEFT JOIN usuarios d ON d.id = a.docente_id
          ORDER BY m.periodo DESC, a.nombre, e.nombre_completo`
     )).rows;
@@ -786,16 +801,15 @@ async function docenteValido(cliente, docenteId) {
     return r.rows[0].id;
 }
 
-// Editar una asignatura: nombre, curso y docente
+// Editar una asignatura: nombre y docente (en qué cursos está lo define la malla curricular)
 app.put('/api/admin/asignaturas/:id', auth, rol('Administrador'), async (req, res) => {
     const id = parseInt(req.params.id, 10) || 0;
     const b = req.body || {};
     const nombre = String(b.nombre ?? '').trim().replace(/\s+/g, ' ');
     if (nombre.length < 2 || nombre.length > 150) return res.status(400).json({ success: false, message: 'El nombre debe tener entre 2 y 150 caracteres' });
-    const programa = b.programa_id ? parseInt(b.programa_id, 10) || null : null;
     const docente = await docenteValido(db, b.docente_id ? parseInt(b.docente_id, 10) || 0 : null);
     try {
-        const r = await db.query('UPDATE asignaturas SET nombre = $2, programa_id = $3, docente_id = $4 WHERE id = $1', [id, nombre, programa, docente]);
+        const r = await db.query('UPDATE asignaturas SET nombre = $2, docente_id = $3 WHERE id = $1', [id, nombre, docente]);
         if (!r.rowCount) return res.status(404).json({ success: false, message: 'Asignatura no encontrada' });
         res.json({ success: true, message: 'Asignatura actualizada' });
     } catch (e) {
@@ -805,13 +819,17 @@ app.put('/api/admin/asignaturas/:id', auth, rol('Administrador'), async (req, re
     }
 });
 
+// Cursos de una asignatura según la malla, como texto ("Auxiliar en Enfermería / Curso de Belleza")
+const SQL_CURSOS_ASIG = `(SELECT string_agg(p.nombre, ' / ' ORDER BY p.nombre) FROM programa_asignaturas pa
+                          JOIN programas p ON p.id = pa.programa_id WHERE pa.asignatura_id = a.id)`;
+
 // Excel de cursos, asignaturas y matrículas (para consultar o corregir y volver a subir)
 app.get('/api/admin/academico/exportar', auth, rol('Administrador'), async (req, res) => {
     const asignaturas = (await db.query(
-        `SELECT a.id, a.nombre, p.nombre AS curso, d.username AS docente_usuario, d.nombre_completo AS docente,
+        `SELECT a.id, a.nombre, ${SQL_CURSOS_ASIG} AS curso, d.username AS docente_usuario, d.nombre_completo AS docente,
                 (SELECT COUNT(*) FROM matriculas m WHERE m.asignatura_id = a.id)::int AS estudiantes
-         FROM asignaturas a LEFT JOIN programas p ON p.id = a.programa_id LEFT JOIN usuarios d ON d.id = a.docente_id
-         ORDER BY p.nombre NULLS LAST, a.nombre`
+         FROM asignaturas a LEFT JOIN usuarios d ON d.id = a.docente_id
+         ORDER BY curso NULLS LAST, a.nombre`
     )).rows;
     const cursos = (await db.query('SELECT nombre FROM programas ORDER BY nombre')).rows.map((p) => p.nombre);
     const docentes = (await db.query(`SELECT u.username FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE r.nombre = 'Docente' ORDER BY u.username`)).rows.map((u) => u.username);
@@ -829,11 +847,10 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
     const sinTilde = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
     const cursos = (await db.query('SELECT id, nombre FROM programas')).rows;
     const cursoPorNombre = new Map(cursos.map((c) => [sinTilde(c.nombre), c]));
-    const cursoPorId = new Map(cursos.map((c) => [c.id, c]));
     const docentes = (await db.query(`SELECT u.id, u.username, u.nombre_completo FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE r.nombre = 'Docente'`)).rows;
     const docentePorUsuario = new Map(docentes.map((d) => [d.username.toLowerCase(), d]));
     const docentePorId = new Map(docentes.map((d) => [d.id, d]));
-    const asigBD = (await db.query('SELECT id, nombre, programa_id, docente_id FROM asignaturas')).rows;
+    const asigBD = (await db.query(`SELECT a.id, a.nombre, a.docente_id, ${SQL_CURSOS_ASIG} AS cursos FROM asignaturas a`)).rows;
     const asigPorId = new Map(asigBD.map((a) => [a.id, a]));
     const asigPorNombre = new Map(asigBD.map((a) => [sinTilde(a.nombre), a]));
 
@@ -850,15 +867,16 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
         if (f.nombre && otra && otra.id !== actual?.id) errores.push('Ya existe otra asignatura con ese nombre');
         else if (nombresArchivo.has(clave)) errores.push('Nombre repetido en el archivo');
         nombresArchivo.set(clave, true);
-        const curso = f.curso ? cursoPorNombre.get(sinTilde(f.curso)) : null;
-        if (f.curso && !curso) errores.push('Curso no encontrado: elígelo de la lista');
+        // Asignatura nueva: un curso (se agrega a su primer semestre o mes). Existente: los cursos no se cambian por Excel.
+        const curso = !actual && f.curso ? cursoPorNombre.get(sinTilde(f.curso)) : null;
+        if (!actual && f.curso && !curso) errores.push('Curso no encontrado: elígelo de la lista');
+        if (actual && sinTilde(f.curso) !== sinTilde(actual.cursos)) errores.push('Los cursos de una asignatura vienen de la malla curricular y no se cambian por Excel');
         const docente = f.docente ? docentePorUsuario.get(f.docente.toLowerCase()) : null;
         if (f.docente && !docente) errores.push('Docente no encontrado: usa el usuario de un docente (de la lista)');
         const cambios = [];
         if (actual) {
             const c = (campo, antes, despues) => { if ((antes ?? '') !== (despues ?? '')) cambios.push({ campo, antes: antes ?? '', despues: despues ?? '' }); };
             c('Nombre', actual.nombre, f.nombre);
-            c('Curso', cursoPorId.get(actual.programa_id)?.nombre, curso?.nombre);
             c('Docente', docentePorId.get(actual.docente_id)?.nombre_completo, docente?.nombre_completo);
         }
         const accion = errores.length ? 'error' : !actual ? 'crear' : cambios.length ? 'actualizar' : 'sin cambios';
@@ -926,10 +944,11 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
         const idNueva = new Map();
         for (const a of asignaturas) {
             if (a.accion === 'crear') {
-                const r = await cliente.query('INSERT INTO asignaturas (nombre, programa_id, docente_id) VALUES ($1, $2, $3) RETURNING id', [a.nombre, a.curso?.id || null, a.docente?.id || null]);
+                const r = await cliente.query('INSERT INTO asignaturas (nombre, docente_id) VALUES ($1, $2) RETURNING id', [a.nombre, a.docente?.id || null]);
+                if (a.curso) await cliente.query('INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel) VALUES ($1, $2, 1)', [a.curso.id, r.rows[0].id]);
                 idNueva.set(sinTilde(a.nombre), r.rows[0].id);
             } else if (a.accion === 'actualizar') {
-                await cliente.query('UPDATE asignaturas SET nombre = $2, programa_id = $3, docente_id = $4 WHERE id = $1', [a.id, a.nombre, a.curso?.id || null, a.docente?.id || null]);
+                await cliente.query('UPDATE asignaturas SET nombre = $2, docente_id = $3 WHERE id = $1', [a.id, a.nombre, a.docente?.id || null]);
             }
         }
         const nuevas = matriculas.filter((m) => m.accion === 'crear');
@@ -958,10 +977,13 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
 
 app.post('/api/admin/asignaturas', auth, rol('Administrador'), async (req, res) => {
     const { nombre, docente_id, programa_id } = req.body || {};
+    const nivel = parseInt((req.body || {}).nivel, 10) || 1;
     if (!nombre) return res.status(400).json({ success: false, message: 'El nombre es obligatorio' });
+    if (nivel < 1 || nivel > 24) return res.status(400).json({ success: false, message: 'Semestre o mes inválido' });
+    const docente = await docenteValido(db, docente_id ? parseInt(docente_id, 10) || 0 : null);
     try {
-        await db.query('INSERT INTO asignaturas (nombre, docente_id, programa_id) VALUES ($1, $2, $3)',
-            [String(nombre).trim(), docente_id || null, programa_id || null]);
+        const r = await db.query('INSERT INTO asignaturas (nombre, docente_id) VALUES ($1, $2) RETURNING id', [String(nombre).trim(), docente]);
+        if (programa_id) await db.query('INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel) VALUES ($1, $2, $3)', [programa_id, r.rows[0].id, nivel]);
         res.status(201).json({ success: true, message: 'Asignatura creada' });
     } catch (e) {
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Esa asignatura ya existe' });
@@ -970,12 +992,13 @@ app.post('/api/admin/asignaturas', auth, rol('Administrador'), async (req, res) 
     }
 });
 
-// Matrícula: con curso (programa) liga al estudiante y lo inscribe en una o en todas las asignaturas del curso
+// Matrícula: con curso (programa) liga al estudiante y lo inscribe en una asignatura o en las del semestre (o mes) elegido
 app.post('/api/admin/matriculas', auth, rol('Administrador'), async (req, res) => {
     const b = req.body || {};
     const estudianteId = parseInt(b.estudiante_id, 10) || 0;
     const programaId = b.programa_id ? parseInt(b.programa_id, 10) || 0 : null;
     const asignaturaId = b.asignatura_id ? parseInt(b.asignatura_id, 10) || 0 : null;
+    const nivel = parseInt(b.nivel, 10) || 1;
     const periodo = String(b.periodo || '').trim().toUpperCase() || periodoActual();
     if (!/^\d{4}-[AB]$/.test(periodo)) {
         return res.status(400).json({ success: false, message: 'Periodo inválido: usa el formato 2026-A o 2026-B' });
@@ -998,7 +1021,7 @@ app.post('/api/admin/matriculas', auth, rol('Administrador'), async (req, res) =
     }
     const ids = asignaturaId
         ? [asignaturaId]
-        : (await db.query('SELECT id FROM asignaturas WHERE programa_id = $1', [programaId])).rows.map((a) => a.id);
+        : (await db.query('SELECT asignatura_id AS id FROM programa_asignaturas WHERE programa_id = $1 AND nivel = $2', [programaId, nivel])).rows.map((a) => a.id);
     let nuevas = 0;
     if (ids.length) {
         try {
@@ -1040,7 +1063,8 @@ app.post('/api/admin/pagos/manual', auth, rol('Administrador'), async (req, res)
 // ---------- Gerencia: cartera de matrículas y vigencia de cuentas ----------
 // El Gerente solo consulta y controla la vigencia; los abonos los registran Secretaria y Administrador.
 
-// Cartera del periodo actual: UNA consulta. Saldo, días, estado de pago y alerta se calculan aquí (no se guardan).
+// Cartera: UNA consulta. Cada estudiante tiene cobros (un módulo por mes). Solo cuentan los módulos ya exigibles
+// (su mes empezó); saldo, días, estado de pago y alerta se calculan aquí (no se guardan).
 // Los KPIs, gráficas y filtros se arman en el navegador desde estas filas.
 app.get('/api/gerente/cartera', auth, rol('Gerente', 'Administrador', 'Secretaria'), async (req, res) => {
     const periodo = periodoActual();
@@ -1061,25 +1085,27 @@ app.get('/api/gerente/cartera', auth, rol('Gerente', 'Administrador', 'Secretari
                     ROUND(AVG(c1), 2) AS c1, ROUND(AVG(c2), 2) AS c2, ROUND(AVG(c3), 2) AS c3
              FROM nota_matricula GROUP BY estudiante_id
          ),
-         pagos AS (SELECT cartera_id, SUM(monto) AS pagado FROM abonos_matricula GROUP BY cartera_id),
+         cobros AS (
+             SELECT cm.estudiante_id, cm.valor_total, cm.fecha_limite_pago,
+                    cm.valor_total - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a WHERE a.cartera_id = cm.id), 0) AS saldo
+             FROM cartera_matriculas cm WHERE cm.desde <= (SELECT d FROM hoy)
+         ),
          cartera AS (
-             SELECT cm.id, cm.estudiante_id, cm.valor_total, cm.fecha_limite_pago,
-                    COALESCE(p.pagado, 0) AS pagado,
-                    cm.valor_total - COALESCE(p.pagado, 0) AS saldo,
-                    cm.fecha_limite_pago - (SELECT d FROM hoy) AS dias
-             FROM cartera_matriculas cm LEFT JOIN pagos p ON p.cartera_id = cm.id
-             WHERE cm.periodo = $1
+             SELECT estudiante_id, SUM(valor_total) AS valor_total, SUM(valor_total - saldo) AS pagado, SUM(saldo) AS saldo,
+                    COALESCE(MIN(fecha_limite_pago) FILTER (WHERE saldo > 0), MAX(fecha_limite_pago)) AS fecha_limite_pago
+             FROM cobros GROUP BY estudiante_id
          )
          SELECT u.id, u.nombre_completo AS nombre, u.tipo_documento, u.documento, u.telefono, u.municipio, u.jornada,
-                u.estado_academico, pr.nombre AS programa,
-                ca.id AS cartera_id, ca.valor_total, ca.pagado, ca.saldo, ca.fecha_limite_pago::text AS fecha_limite_pago, ca.dias,
-                CASE WHEN ca.id IS NULL THEN NULL
+                u.estado_academico, pr.nombre AS programa, pr.tipo AS programa_tipo,
+                (ca.estudiante_id IS NOT NULL) AS tiene_cobros, ca.valor_total, ca.pagado, ca.saldo,
+                ca.fecha_limite_pago::text AS fecha_limite_pago, ca.fecha_limite_pago - (SELECT d FROM hoy) AS dias,
+                CASE WHEN ca.estudiante_id IS NULL THEN NULL
                      WHEN ca.saldo <= 0 THEN 'PAZ_Y_SALVO'
-                     WHEN ca.dias < 0 THEN 'PLAZO_VENCIDO'
-                     WHEN ca.dias <= 7 THEN 'POR_VENCER'
+                     WHEN ca.fecha_limite_pago < (SELECT d FROM hoy) THEN 'PLAZO_VENCIDO'
+                     WHEN ca.fecha_limite_pago - (SELECT d FROM hoy) <= 7 THEN 'POR_VENCER'
                      ELSE 'ABONO_PARCIAL' END AS estado_pago,
                 n.promedio, n.c1, n.c2, n.c3,
-                (COALESCE(n.promedio < $2, FALSE) OR (ca.saldo > 0 AND ca.dias < 0)) AS alerta
+                (COALESCE(n.promedio < $2, FALSE) OR (ca.saldo > 0 AND ca.fecha_limite_pago < (SELECT d FROM hoy))) AS alerta
          FROM usuarios u
          JOIN roles r ON r.id = u.rol_id AND r.nombre = 'Estudiante'
          LEFT JOIN programas pr ON pr.id = u.programa_id
@@ -1095,49 +1121,127 @@ app.get('/api/gerente/cartera', auth, rol('Gerente', 'Administrador', 'Secretari
     });
 });
 
-// Secretaria / Admin: registrar (o corregir) el valor y la fecha límite de la matrícula del periodo
-app.post('/api/cartera', auth, rol('Secretaria', 'Administrador'), async (req, res) => {
+// Módulos (cobros) de un estudiante con lo pagado y el saldo de cada uno, y sus pagos de matrícula
+async function estadoMatricula(estudianteId) {
+    const cobros = (await db.query(
+        `SELECT cm.id, cm.concepto, cm.periodo, cm.valor_total, cm.fecha_limite_pago::text AS fecha_limite_pago, cm.desde::text AS desde,
+                cm.valor_total - COALESCE(SUM(a.monto), 0) AS saldo,
+                cm.desde <= ${HOY_SQL} AS exigible, cm.fecha_limite_pago - ${HOY_SQL} AS dias
+         FROM cartera_matriculas cm LEFT JOIN abonos_matricula a ON a.cartera_id = cm.id
+         WHERE cm.estudiante_id = $1 GROUP BY cm.id ORDER BY cm.fecha_limite_pago, cm.id`, [estudianteId]
+    )).rows.map((c) => ({ ...c, valor_total: Number(c.valor_total), saldo: Number(c.saldo) }));
+    const pagos = (await db.query(
+        `SELECT t.id, t.monto, t.medio, t.estado, t.nota, t.created_at, t.datos_epayco->>'x_ref_payco' AS ref_epayco,
+                u.nombre_completo AS registrado_por,
+                (SELECT string_agg(cm.concepto, ', ' ORDER BY cm.fecha_limite_pago) FROM abonos_matricula a
+                   JOIN cartera_matriculas cm ON cm.id = a.cartera_id WHERE a.transaccion_id = t.id) AS aplicado_a
+         FROM transacciones t LEFT JOIN usuarios u ON u.id = t.registrado_por
+         WHERE t.usuario_id = $1 AND t.tipo = 'MATRICULA' AND t.estado IN ('ACCEPTED', 'ANULADO')
+         ORDER BY t.created_at DESC, t.id DESC`, [estudianteId]
+    )).rows.map((p) => ({ ...p, monto: Number(p.monto) }));
+    const pendientes = cobros.filter((c) => c.saldo > 0);
+    const saldoTotal = pendientes.reduce((s, c) => s + c.saldo, 0);
+    const saldoExigible = pendientes.filter((c) => c.exigible).reduce((s, c) => s + c.saldo, 0);
+    // Opciones de pago: siempre las calcula el servidor (el navegador nunca decide cuánto se cobra)
+    const opciones = saldoTotal > 0 ? {
+        cuota: Math.min(CUOTA_MINIMA, saldoTotal),
+        modulo: pendientes[0].saldo,
+        total: saldoTotal
+    } : null;
+    return { cobros, pagos, saldoTotal, saldoExigible, proximo: pendientes[0] || null, opciones, precioModulo: PRECIO_MODULO, cuotaMinima: CUOTA_MINIMA };
+}
+
+// Reparte un pago entre los módulos pendientes, del más antiguo al más nuevo. cli debe estar dentro de una transacción.
+async function repartirPago(cli, estudianteId, transaccionId, monto) {
+    const cobros = (await cli.query(
+        `SELECT cm.id, cm.valor_total - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a WHERE a.cartera_id = cm.id), 0) AS saldo
+         FROM cartera_matriculas cm WHERE cm.estudiante_id = $1 ORDER BY cm.fecha_limite_pago, cm.id FOR UPDATE`, [estudianteId]
+    )).rows;
+    let resto = Math.round(Number(monto) * 100) / 100;
+    for (const c of cobros) {
+        const parte = Math.min(resto, Number(c.saldo));
+        if (parte <= 0) continue;
+        await cli.query('INSERT INTO abonos_matricula (cartera_id, monto, transaccion_id) VALUES ($1, $2, $3)', [c.id, parte, transaccionId]);
+        resto = Math.round((resto - parte) * 100) / 100;
+        if (resto <= 0) break;
+    }
+    if (resto > 0) console.warn(`[Pagos] La transacción ${transaccionId} dejó un saldo a favor de ${resto}`);
+    return resto;
+}
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+// Secretaria / Admin: generar los módulos (un cobro por mes) de un estudiante
+app.post('/api/estudiantes/:id/modulos', auth, rol('Secretaria', 'Administrador'), async (req, res) => {
+    const id = parseInt(req.params.id, 10);
     const b = req.body || {};
-    const estudianteId = parseInt(b.estudiante_id, 10);
-    const valor = Number(b.valor_total);
-    const fecha = String(b.fecha_limite_pago || '');
-    if (!Number.isInteger(estudianteId)) throw httpError(400, 'Elige un estudiante');
-    if (!Number.isFinite(valor) || valor <= 0 || valor > 100000000) throw httpError(400, 'El valor de la matrícula debe ser mayor que 0');
-    if (!fechaValida(fecha)) throw httpError(400, 'La fecha límite no es válida');
-    const est = await db.query(`SELECT 1 FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1 AND r.nombre = 'Estudiante'`, [estudianteId]);
+    const cantidad = parseInt(b.modulos, 10);
+    const valor = Number(b.valor ?? PRECIO_MODULO);
+    const dia = parseInt(b.dia_pago ?? 15, 10);
+    const desde = String(b.desde || '');
+    if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 24) throw httpError(400, 'Indica cuántos módulos (1 a 24)');
+    if (!Number.isFinite(valor) || valor <= 0 || valor > 10000000) throw httpError(400, 'El valor del módulo no es válido');
+    if (!Number.isInteger(dia) || dia < 1 || dia > 28) throw httpError(400, 'El día de pago debe estar entre 1 y 28');
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(desde)) throw httpError(400, 'Elige el mes del primer módulo');
+    const est = await db.query(
+        `SELECT u.programa_id, p.unidad FROM usuarios u JOIN roles r ON r.id = u.rol_id LEFT JOIN programas p ON p.id = u.programa_id
+         WHERE u.id = $1 AND r.nombre = 'Estudiante'`, [id]);
     if (!est.rowCount) throw httpError(400, 'Ese usuario no es un estudiante');
-    const periodo = periodoActual();
-    const pagado = Number((await db.query(
-        `SELECT COALESCE(SUM(a.monto), 0) AS s FROM abonos_matricula a JOIN cartera_matriculas cm ON cm.id = a.cartera_id
-         WHERE cm.estudiante_id = $1 AND cm.periodo = $2`, [estudianteId, periodo]
-    )).rows[0].s);
-    if (valor < pagado) throw httpError(400, `El valor no puede ser menor a lo que ya pagó (${pagado.toLocaleString('es-CO')})`);
-    await db.query(
-        `INSERT INTO cartera_matriculas (estudiante_id, periodo, valor_total, fecha_limite_pago) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (estudiante_id, periodo) DO UPDATE SET valor_total = EXCLUDED.valor_total, fecha_limite_pago = EXCLUDED.fecha_limite_pago`,
-        [estudianteId, periodo, valor, fecha]
-    );
-    res.json({ success: true, message: `Matrícula ${periodo} registrada` });
+    // Programa por meses: "Mes 3: Visagismo – cejas" (desde_modulo = en qué módulo va el estudiante)
+    const porMes = est.rows[0].unidad === 'mes';
+    const mallaMes = porMes ? new Map((await db.query(
+        `SELECT pa.nivel, a.nombre FROM programa_asignaturas pa JOIN asignaturas a ON a.id = pa.asignatura_id WHERE pa.programa_id = $1`,
+        [est.rows[0].programa_id])).rows.map((x) => [x.nivel, x.nombre])) : null;
+    const desdeModulo = parseInt(b.desde_modulo ?? 1, 10) || 1;
+    let [y, m] = desde.split('-').map(Number);
+    let creados = 0;
+    for (let k = 0; k < cantidad; k++) {
+        const ini = `${y}-${String(m).padStart(2, '0')}-01`;
+        const r = await db.query(
+            `INSERT INTO cartera_matriculas (estudiante_id, periodo, concepto, valor_total, desde, fecha_limite_pago)
+             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (estudiante_id, periodo, concepto) DO NOTHING`,
+            [id, `${y}-${m <= 6 ? 'A' : 'B'}`,
+             porMes && mallaMes.has(desdeModulo + k) ? `Mes ${desdeModulo + k}: ${mallaMes.get(desdeModulo + k)}` : `Módulo ${MESES[m - 1]} ${y}`,
+             valor, ini, `${y}-${String(m).padStart(2, '0')}-${String(dia).padStart(2, '0')}`]
+        );
+        creados += r.rowCount;
+        if (++m > 12) { m = 1; y++; }
+    }
+    res.json({ success: true, message: creados ? `${creados} módulo${creados === 1 ? '' : 's'} creado${creados === 1 ? '' : 's'}` : 'Esos módulos ya existían' });
 });
 
-// Secretaria / Admin: registrar un abono. Nunca puede pasar del saldo pendiente.
-app.post('/api/cartera/:id/abonos', auth, rol('Secretaria', 'Administrador'), async (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    const monto = Math.round(Number((req.body || {}).monto) * 100) / 100;
-    const nota = String((req.body || {}).nota || '').trim().slice(0, 120) || null;
-    if (!Number.isInteger(id)) throw httpError(400, 'Matrícula inválida');
-    if (!Number.isFinite(monto) || monto <= 0) throw httpError(400, 'El abono debe ser mayor que 0');
+// Estado de matrícula de un estudiante (Secretaria, Admin y Gerente)
+app.get('/api/estudiantes/:id/matricula', auth, rol('Secretaria', 'Administrador', 'Gerente'), async (req, res) => {
+    res.json({ success: true, ...(await estadoMatricula(parseInt(req.params.id, 10) || 0)) });
+});
+
+// Secretaria / Admin: registrar un pago recibido en secretaría (efectivo, transferencia...). Se reparte entre módulos.
+const MEDIOS_CAJA = ['Efectivo', 'Transferencia', 'Nequi', 'Consignación'];
+app.post('/api/estudiantes/:id/pagos', auth, rol('Secretaria', 'Administrador'), async (req, res) => {
+    const id = parseInt(req.params.id, 10) || 0;
+    const b = req.body || {};
+    const monto = Math.round(Number(b.monto) * 100) / 100;
+    const medio = String(b.medio || '');
+    const nota = String(b.nota || '').trim().slice(0, 120) || null;
+    if (!Number.isFinite(monto) || monto <= 0) throw httpError(400, 'El pago debe ser mayor que 0');
+    if (!MEDIOS_CAJA.includes(medio)) throw httpError(400, 'Elige el medio de pago');
     const cli = await db.pool.connect();
     try {
         await cli.query('BEGIN');
-        const cm = (await cli.query('SELECT valor_total FROM cartera_matriculas WHERE id = $1 FOR UPDATE', [id])).rows[0];
-        if (!cm) throw httpError(404, 'No se encontró esa matrícula');
-        const pagado = Number((await cli.query('SELECT COALESCE(SUM(monto), 0) AS s FROM abonos_matricula WHERE cartera_id = $1', [id])).rows[0].s);
-        const saldo = Number(cm.valor_total) - pagado;
-        if (monto > saldo) throw httpError(400, `El abono supera el saldo pendiente (${saldo.toLocaleString('es-CO')})`);
-        await cli.query('INSERT INTO abonos_matricula (cartera_id, monto, nota, registrado_por) VALUES ($1, $2, $3, $4)', [id, monto, nota, req.user.id]);
+        const saldo = Number((await cli.query(
+            `SELECT COALESCE(SUM(cm.valor_total), 0) - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a JOIN cartera_matriculas c2 ON c2.id = a.cartera_id
+                                                                 WHERE c2.estudiante_id = $1), 0) AS s
+             FROM cartera_matriculas cm WHERE cm.estudiante_id = $1`, [id]
+        )).rows[0].s);
+        if (saldo <= 0) throw httpError(400, 'Este estudiante no tiene módulos pendientes');
+        if (monto > saldo) throw httpError(400, `El pago supera lo que debe (${saldo.toLocaleString('es-CO')})`);
+        const t = await cli.query(
+            `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado, tipo, medio, registrado_por, nota)
+             VALUES ($1, $2, $3, 'COP', 'ACCEPTED', 'MATRICULA', $4, $5, $6) RETURNING id`,
+            [`CAJA-${Date.now()}-${id}-${crypto.randomBytes(2).toString('hex')}`, id, monto, medio, req.user.id, nota]
+        );
+        await repartirPago(cli, id, t.rows[0].id, monto);
         await cli.query('COMMIT');
-        res.json({ success: true, message: monto === saldo ? 'Abono registrado: queda a Paz y Salvo' : 'Abono registrado', saldo: saldo - monto });
+        res.json({ success: true, message: monto === saldo ? 'Pago registrado: queda a Paz y Salvo' : 'Pago registrado', recibo: t.rows[0].id });
     } catch (e) {
         await cli.query('ROLLBACK');
         throw e;
@@ -1146,22 +1250,89 @@ app.post('/api/cartera/:id/abonos', auth, rol('Secretaria', 'Administrador'), as
     }
 });
 
-// Abonos de una matrícula (para revisar o corregir)
-app.get('/api/cartera/:id/abonos', auth, rol('Secretaria', 'Administrador'), async (req, res) => {
-    const r = await db.query(
-        `SELECT a.id, a.monto, a.fecha::text AS fecha, a.nota, u.nombre_completo AS registrado_por
-         FROM abonos_matricula a LEFT JOIN usuarios u ON u.id = a.registrado_por
-         WHERE a.cartera_id = $1 ORDER BY a.fecha DESC, a.id DESC`, [parseInt(req.params.id, 10) || 0]
-    );
-    res.json({ success: true, abonos: r.rows.map((a) => ({ ...a, monto: Number(a.monto) })) });
+// Solo el Administrador anula un pago de secretaría mal registrado. Los pagos en línea (ePayco) no se anulan aquí.
+app.delete('/api/pagos/:id', auth, rol('Administrador'), async (req, res) => {
+    const id = parseInt(req.params.id, 10) || 0;
+    const cli = await db.pool.connect();
+    try {
+        await cli.query('BEGIN');
+        const t = (await cli.query(`SELECT medio, estado, tipo FROM transacciones WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+        if (!t || t.tipo !== 'MATRICULA' || t.estado !== 'ACCEPTED') throw httpError(404, 'No se encontró ese pago');
+        if (t.medio === 'ePayco') throw httpError(400, 'Los pagos en línea no se anulan desde el portal');
+        await cli.query('DELETE FROM abonos_matricula WHERE transaccion_id = $1', [id]);
+        await cli.query(`UPDATE transacciones SET estado = 'ANULADO', updated_at = CURRENT_TIMESTAMP WHERE id = $1`, [id]);
+        await cli.query('COMMIT');
+        console.log(`[Pagos] ${req.user.username} anuló el pago ${id}`);
+        res.json({ success: true, message: 'Pago anulado' });
+    } catch (e) {
+        await cli.query('ROLLBACK');
+        throw e;
+    } finally {
+        cli.release();
+    }
 });
 
-// Solo el Administrador anula un abono mal registrado (p. ej. un valor mal digitado)
-app.delete('/api/cartera/abonos/:id', auth, rol('Administrador'), async (req, res) => {
-    const r = await db.query('DELETE FROM abonos_matricula WHERE id = $1', [parseInt(req.params.id, 10) || 0]);
-    if (!r.rowCount) throw httpError(404, 'No se encontró ese abono');
-    console.log(`[Abonos] ${req.user.username} anuló el abono ${parseInt(req.params.id, 10)}`);
-    res.json({ success: true, message: 'Abono anulado' });
+// Estudiante: sus módulos, lo que debe y cuánto puede pagar
+app.get('/api/matricula', auth, rol('Estudiante'), async (req, res) => {
+    res.json({ success: true, ...(await estadoMatricula(req.user.id)) });
+});
+
+// Recibo de pago en PDF (se genera solo; sirve de comprobante). Lo ven el dueño, Secretaria, Admin y Gerente.
+app.get('/api/recibos/:id.pdf', auth, async (req, res) => {
+    const t = (await db.query(
+        `SELECT t.*, u.nombre_completo, u.tipo_documento, u.documento, pr.nombre AS programa, pr.tipo AS programa_tipo, rp.nombre_completo AS registrador
+         FROM transacciones t JOIN usuarios u ON u.id = t.usuario_id LEFT JOIN programas pr ON pr.id = u.programa_id
+         LEFT JOIN usuarios rp ON rp.id = t.registrado_por WHERE t.id = $1`, [parseInt(req.params.id, 10) || 0]
+    )).rows[0];
+    const puede = t && (t.usuario_id === req.user.id || ['Secretaria', 'Administrador', 'Gerente'].includes(req.user.rol));
+    if (!puede || !['ACCEPTED', 'ANULADO'].includes(t.estado)) throw httpError(404, 'Recibo no encontrado');
+    const aplicado = (await db.query(
+        `SELECT cm.concepto, a.monto FROM abonos_matricula a JOIN cartera_matriculas cm ON cm.id = a.cartera_id
+         WHERE a.transaccion_id = $1 ORDER BY cm.fecha_limite_pago`, [t.id]
+    )).rows;
+    const e = t.datos_epayco || {};
+    const peso = (v) => '$ ' + Math.round(Number(v)).toLocaleString('es-CO');
+    const doc = new PDFDocument({ size: 'LETTER', margin: 60 });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="recibo-cepdeco-${t.id}.pdf"`);
+    doc.pipe(res);
+    doc.fontSize(20).fillColor('#1d3a8a').text('CEPDECO', { align: 'center' });
+    doc.fontSize(9).fillColor('#5f6a79').text(`${RAZON_SOCIAL} · NIT ${NIT}`, { align: 'center' });
+    doc.moveDown(1.5);
+    doc.fontSize(15).fillColor('#1b2330').text(`RECIBO DE PAGO N.° ${String(t.id).padStart(6, '0')}`, { align: 'center' });
+    if (t.estado === 'ANULADO') doc.fontSize(12).fillColor('#a8473b').text('ANULADO', { align: 'center' });
+    doc.moveDown(1);
+    const fila = (k, v) => { doc.fontSize(10).fillColor('#5f6a79').text(k, 60, doc.y, { continued: true, width: 170 }).fillColor('#1b2330').text('  ' + v); };
+    fila('Fecha', new Date(t.created_at).toLocaleString('es-CO', { timeZone: 'America/Bogota' }));
+    fila('Estudiante', `${t.nombre_completo}${t.documento ? ` · ${t.tipo_documento || ''} ${t.documento}` : ''}`);
+    if (t.programa) fila('Programa', nombrePrograma(t.programa, t.programa_tipo));
+    fila('Concepto', t.tipo === 'CERTIFICADO' ? 'Expedición de certificado' : 'Pago de módulos');
+    fila('Valor pagado', `${peso(t.monto)} COP`);
+    fila('Medio de pago', t.medio);
+    if (t.medio === 'ePayco') {
+        fila('Referencia ePayco', e.x_ref_payco || t.ref_epayco || '-');
+        if (e.x_transaction_id) fila('Transacción', e.x_transaction_id);
+        if (e.x_approval_code) fila('Código de autorización', e.x_approval_code);
+        if (e.x_bank_name || e.x_franchise) fila('Banco / franquicia', [e.x_bank_name, e.x_franchise].filter(Boolean).join(' · '));
+        if (e.x_transaction_date) fila('Fecha en ePayco', e.x_transaction_date);
+    } else {
+        fila('Recibido por', t.registrador || '-');
+        if (t.nota) fila('Nota', t.nota);
+    }
+    fila('Referencia interna', t.referencia_pago);
+    if (aplicado.length) {
+        doc.moveDown(1).fontSize(11).fillColor('#1b2330').text('Aplicado a', 60);
+        aplicado.forEach((a) => doc.fontSize(10).fillColor('#46505f').text(`• ${a.concepto}: ${peso(a.monto)}`, 70));
+    }
+    doc.moveDown(2).fontSize(8).fillColor('#5f6a79').text(
+        t.medio === 'ePayco'
+            ? 'Pago confirmado por la pasarela ePayco con la firma digital del comercio de CEPDECO. Este recibo no es una factura electrónica.'
+            : 'Pago recibido en la Secretaría de CEPDECO y registrado en el portal. Este recibo no es una factura electrónica.', 60);
+    if (MODO_DEMO) {
+        doc.save().rotate(-35, { origin: [306, 396] }).fontSize(46).fillColor('#c53030').fillOpacity(0.15)
+            .text('DOCUMENTO DE PRUEBA', 0, 360, { width: 612, align: 'center', lineBreak: false }).restore();
+    }
+    doc.end();
 });
 
 // Vigencia de cuentas: una consulta. "Por vencer" (<= 15 días) se calcula.
@@ -1251,18 +1422,36 @@ function estadoEpayco(codigo) {
 }
 
 // Actualiza una transacción sin permitir "degradar" una ya aceptada
-async function aplicarPago({ referencia, estado, refEpayco, monto, usuarioId }) {
-    const params = [referencia, estado, refEpayco, monto];
-    let extra = '';
-    if (usuarioId) { params.push(usuarioId); extra = 'AND usuario_id = $5'; }
-    const r = await db.query(
-        `UPDATE transacciones
-         SET estado = $2, ref_epayco = $3, updated_at = CURRENT_TIMESTAMP
-         WHERE referencia_pago = $1 AND monto = $4 AND estado <> 'ACCEPTED' ${extra}
-         RETURNING estado`,
-        params
-    );
-    if (r.rows.length) return r.rows[0].estado;
+// Campos de ePayco que se guardan como comprobante (sin datos de tarjeta)
+const CAMPOS_EPAYCO = ['x_ref_payco', 'x_transaction_id', 'x_approval_code', 'x_bank_name', 'x_franchise', 'x_transaction_date',
+    'x_amount', 'x_currency_code', 'x_response', 'x_test_request', 'x_description', 'x_id_invoice'];
+const comprobanteEpayco = (d) => Object.fromEntries(CAMPOS_EPAYCO.filter((k) => d[k] !== undefined).map((k) => [k, String(d[k]).slice(0, 120)]));
+
+// Aplica el resultado de ePayco. Solo pasa a ACCEPTED una vez (un aviso repetido no se aplica dos veces).
+async function aplicarPago({ referencia, estado, refEpayco, monto, usuarioId, datos }) {
+    const cli = await db.pool.connect();
+    try {
+        await cli.query('BEGIN');
+        const params = [referencia, estado, refEpayco, monto, datos ? JSON.stringify(comprobanteEpayco(datos)) : null];
+        let extra = '';
+        if (usuarioId) { params.push(usuarioId); extra = 'AND usuario_id = $6'; }
+        const r = await cli.query(
+            `UPDATE transacciones
+             SET estado = $2, ref_epayco = $3, datos_epayco = COALESCE($5::jsonb, datos_epayco), updated_at = CURRENT_TIMESTAMP
+             WHERE referencia_pago = $1 AND monto = $4 AND estado NOT IN ('ACCEPTED', 'ANULADO') ${extra}
+             RETURNING id, estado, tipo, usuario_id, monto`,
+            params
+        );
+        const t = r.rows[0];
+        if (t && t.estado === 'ACCEPTED' && t.tipo === 'MATRICULA') await repartirPago(cli, t.usuario_id, t.id, t.monto);
+        await cli.query('COMMIT');
+        if (t) return t.estado;
+    } catch (e) {
+        await cli.query('ROLLBACK');
+        throw e;
+    } finally {
+        cli.release();
+    }
     const actual = await db.query(
         `SELECT estado FROM transacciones WHERE referencia_pago = $1 AND monto = $2 ${usuarioId ? 'AND usuario_id = $3' : ''}`,
         usuarioId ? [referencia, monto, usuarioId] : [referencia, monto]
@@ -1272,7 +1461,7 @@ async function aplicarPago({ referencia, estado, refEpayco, monto, usuarioId }) 
 
 app.get('/api/pagos/estado', auth, async (req, res) => {
     const t = await db.query(
-        `SELECT t.id, t.referencia_pago, t.monto, t.estado, t.created_at,
+        `SELECT t.id, t.referencia_pago, t.monto, t.estado, t.created_at, t.tipo, t.medio,
                 EXISTS (SELECT 1 FROM certificados c WHERE c.transaccion_id = t.id) AS usado
          FROM transacciones t WHERE t.usuario_id = $1 ORDER BY t.id DESC LIMIT 20`,
         [req.user.id]
@@ -1281,21 +1470,33 @@ app.get('/api/pagos/estado', auth, async (req, res) => {
     res.json({
         success: true,
         precio: PRECIO_CERTIFICADO,
-        pagoDisponible: transacciones.some((x) => x.estado === 'ACCEPTED' && !x.usado),
+        pagoDisponible: transacciones.some((x) => x.estado === 'ACCEPTED' && x.tipo === 'CERTIFICADO' && !x.usado),
         transacciones
     });
 });
 
 app.post('/api/pagos/iniciar', auth, rol('Estudiante'), async (req, res) => {
+    const b = req.body || {};
+    let monto = PRECIO_CERTIFICADO, tipo = 'CERTIFICADO', descripcion = 'Certificado de Estudios CEPDECO';
+    if (b.concepto === 'matricula') {
+        const m = await estadoMatricula(req.user.id);
+        if (!m.opciones) throw httpError(400, 'No tienes módulos pendientes por pagar');
+        const opcion = String(b.opcion || '');
+        if (!['cuota', 'modulo', 'total'].includes(opcion)) throw httpError(400, 'Elige cómo quieres pagar');
+        monto = m.opciones[opcion];
+        tipo = 'MATRICULA';
+        descripcion = opcion === 'cuota' ? 'Cuota de matrícula CEPDECO' : opcion === 'modulo' ? `Pago ${m.proximo.concepto}` : 'Pago total de módulos CEPDECO';
+    }
     const referencia = nuevaReferencia(req.user.id);
     await db.query(
-        `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado) VALUES ($1, $2, $3, 'COP', 'PENDING')`,
-        [referencia, req.user.id, PRECIO_CERTIFICADO]
+        `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado, tipo, medio) VALUES ($1, $2, $3, 'COP', 'PENDING', $4, 'ePayco')`,
+        [referencia, req.user.id, monto, tipo]
     );
     res.json({
         success: true,
         referencia,
-        monto: PRECIO_CERTIFICADO,
+        monto,
+        descripcion,
         publicKey: process.env.EPAYCO_PUBLIC_KEY,
         test: MODO_DEMO,
         confirmationUrl: `${PUBLIC_URL}/api/pagos/webhook`
@@ -1344,7 +1545,8 @@ app.post('/api/pagos/confirmar', auth, async (req, res) => {
         estado: estadoEpayco(data.x_cod_response),
         refEpayco: refPayco,
         monto: data.x_amount,
-        usuarioId: req.user.id
+        usuarioId: req.user.id,
+        datos: data
     });
     if (!estado) return res.status(404).json({ success: false, message: 'No se encontró una transacción tuya con esa referencia' });
     res.json({ success: true, estado });
@@ -1371,7 +1573,8 @@ app.post('/api/pagos/webhook', async (req, res) => {
         referencia: b.x_id_invoice,
         estado: estadoEpayco(b.x_cod_response),
         refEpayco: b.x_ref_payco,
-        monto: b.x_amount
+        monto: b.x_amount,
+        datos: b
     });
     res.status(200).send('OK');
 });
@@ -1393,7 +1596,7 @@ app.post('/api/certificados', auth, rol('Estudiante'), async (req, res) => {
     }
     const pago = await db.query(
         `SELECT t.id FROM transacciones t
-         WHERE t.usuario_id = $1 AND t.estado = 'ACCEPTED'
+         WHERE t.usuario_id = $1 AND t.estado = 'ACCEPTED' AND t.tipo = 'CERTIFICADO'
            AND NOT EXISTS (SELECT 1 FROM certificados c WHERE c.transaccion_id = t.id)
          ORDER BY t.id LIMIT 1`,
         [req.user.id]
@@ -1418,7 +1621,7 @@ app.post('/api/certificados', auth, rol('Estudiante'), async (req, res) => {
 app.get('/api/certificados/:codigo/pdf', auth, async (req, res) => {
     const c = await db.query(
         `SELECT c.codigo_verificacion, c.tipo_certificado, c.fecha_emision, c.usuario_id,
-                u.nombre_completo, u.username, p.nombre AS programa, p.resolucion AS programa_resolucion
+                u.nombre_completo, u.username, p.nombre AS programa, p.resolucion AS programa_resolucion, p.tipo AS programa_tipo
          FROM certificados c JOIN usuarios u ON u.id = c.usuario_id
          LEFT JOIN programas p ON p.id = u.programa_id
          WHERE c.codigo_verificacion = $1 AND c.activo`,
@@ -1463,7 +1666,8 @@ app.get('/api/certificados/:codigo/pdf', auth, async (req, res) => {
     doc.moveDown(0.8);
     const x0 = 60;
     doc.fontSize(10).fillColor('#2d3748')
-        .text(`Programa técnico laboral: ${cert.programa ? `${cert.programa} (Resolución ${cert.programa_resolucion})` : 'Sin asignar'}`, x0)
+        .text(!cert.programa ? 'Programa: Sin asignar' : cert.programa_tipo === 'CURSO' ? `Curso: ${cert.programa}`
+            : `Programa técnico laboral: ${cert.programa} (Resolución ${cert.programa_resolucion})`, x0)
         .text(`Periodo: ${periodos}`, x0);
     doc.moveDown(1);
 

@@ -10,6 +10,8 @@ const DEMO = `username = 'demo.gerente' OR username ~ '^demo\\.(est[0-9]{3}|doc[
         await cli.query('BEGIN');
         const a = await cli.query(`DELETE FROM asignaturas WHERE nombre LIKE '% (demo)' AND docente_id IN (SELECT id FROM usuarios WHERE ${DEMO})`);
         await cli.query(`UPDATE abonos_matricula SET registrado_por = NULL WHERE registrado_por IN (SELECT id FROM usuarios WHERE ${DEMO})`);
+        await cli.query(`UPDATE transacciones SET registrado_por = NULL WHERE registrado_por IN (SELECT id FROM usuarios WHERE ${DEMO})`);
+        await cli.query(`DELETE FROM transacciones WHERE usuario_id IN (SELECT id FROM usuarios WHERE ${DEMO})`);
         const u = await cli.query(`DELETE FROM usuarios WHERE ${DEMO}`);
         await cli.query('COMMIT');
         console.log(`✅ Borrados ${u.rowCount} usuarios demo y ${a.rowCount} asignaturas demo (con sus matrículas, notas, cartera y abonos)`);
