@@ -733,6 +733,11 @@
         .data-table input.nota-input { width: 4.5em; min-height: 34px; text-align: right; padding: 4px 8px; font-variant-numeric: tabular-nums; }
         .data-table input.nota-input.cambiada { background: #fff8e1; border-color: #b58500; }
         .data-table input.nota-input.invalida { background: #fdeceb; border-color: #c53030; }
+        .data-table select.asist-select { width: 3.8em; min-height: 34px; padding: 4px 4px; border-radius: 8px; border: 1px solid var(--linea); font-weight: 700; text-align: center; background: var(--superficie); }
+        .data-table select.asist-select[data-v="ASISTIO"] { background: var(--esmeralda-fondo); color: var(--esmeralda); border-color: #9dd5c4; }
+        .data-table select.asist-select[data-v="FALTA"] { background: var(--coral-fondo); color: var(--coral); border-color: #efb8ae; }
+        .data-table select.asist-select[data-v="EXCUSA"] { background: var(--ambar-fondo); color: var(--ambar); border-color: #ecd194; }
+        .data-table select.asist-select.cambiada { box-shadow: 0 0 0 2px #f2c200; }
         .fila-error td { background: #fffafa; }
         .lista-cambios { color: var(--tinta); }
         .lista-cambios del { color: var(--tinta-2); }
@@ -1134,25 +1139,26 @@
                 </div>
             </div>
 
-            <!-- Gestión de notas (docente / admin) -->
+            <!-- Gestión de notas y asistencia (docente / admin) -->
             <div id="sec-docente" class="section-view">
-                <h2>Registro de calificaciones</h2>
-                <p class="section-subtitle">Escribe las notas en la tabla y guarda todo de una vez, o descarga la planilla de Excel, llénala y súbela para revisarla aquí antes de guardar.</p>
+                <h2>Asistencia y calificaciones (Planilla GA – F006)</h2>
+                <p class="section-subtitle">Registra asistencia semanal y notas en la tabla, o descarga la planilla institucional GA – F006 en Excel, llénala y súbela aquí para revisarla antes de guardar.</p>
                 <div class="form-row">
                     <label class="campo campo-ancho"><span>Asignatura</span><select id="doc-asig" onchange="cambiarAsignatura()"></select></label>
                     <label class="campo"><span>Buscar estudiante</span><input id="doc-buscar" type="search" placeholder="Nombre, documento o usuario" autocomplete="off" oninput="filtrarDocente()"></label>
                 </div>
                 <div class="barra-acciones">
-                    <button type="button" class="btn btn-secondary btn-sm" id="doc-descargar" onclick="descargarPlanilla(this)">Descargar planilla Excel</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="doc-cargar" onclick="$('doc-archivo').click()">Cargar planilla Excel</button>
-                    <input type="file" id="doc-archivo" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onchange="cargarPlanilla(this)">
+                    <button type="button" class="btn btn-secondary btn-sm" id="doc-descargar" onclick="descargarPlanilla(this)">Descargar planilla GA – F006</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="doc-cargar" onclick="$('doc-archivo').click()">Cargar planilla (Excel / CSV)</button>
+                    <input type="file" id="doc-archivo" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" hidden onchange="cargarPlanilla(this)">
                     <span id="doc-cambios" class="texto-cambios" aria-live="polite"></span>
                     <button type="button" class="btn btn-primary" id="doc-guardar" onclick="guardarNotas(this)" disabled>Guardar cambios</button>
                 </div>
+                <p class="texto-sec" style="margin-bottom:10px">Asistencia: <strong>A</strong> = Asistió · <strong>F</strong> = Falta · <strong>E</strong> = Excusa. En el Excel GA – F006 puedes escribir notas de 0.0 a 5.0 o de 10 a 50 (ej. 35 = 3.5).</p>
                 <div id="doc-errores" class="aviso-errores" role="alert" hidden></div>
                 <div class="table-wrap">
                     <table class="data-table tabla-notas">
-                        <thead><tr><th>Estudiante</th><th class="num">Corte 1 (30%)</th><th class="num">Corte 2 (30%)</th><th class="num">Corte 3 (40%)</th><th class="num">Acumulado</th><th>Estado</th></tr></thead>
+                        <thead><tr><th>Estudiante</th><th>Sem 1</th><th>Sem 2</th><th>Sem 3</th><th>Sem 4</th><th class="num">N1 (30%)</th><th class="num">N2 (30%)</th><th class="num">N3 (40%)</th><th class="num">Def</th><th>Estado</th></tr></thead>
                         <tbody id="doc-body"></tbody>
                     </table>
                 </div>
@@ -1499,6 +1505,44 @@
                 </div>
             </div>
 
+            <!-- Gerencia: historial completo de pagos por persona -->
+            <div id="sec-ger-pagos" class="section-view">
+                <h2>Historial de pagos por persona</h2>
+                <p class="section-subtitle">Consulta todos los pagos de matrícula y certificados de un estudiante, su saldo por módulo y descarga cada recibo en PDF.</p>
+                <div class="form-row">
+                    <label class="campo"><span>Buscar persona</span><input id="gp-buscar" type="search" placeholder="Nombre o documento" autocomplete="off" oninput="filtrarPagosPersona()"></label>
+                    <label class="campo campo-ancho"><span>Estudiante</span><select id="gp-est" onchange="mostrarPagosPersona()"></select></label>
+                </div>
+                <dl class="datos" id="gp-persona" hidden style="margin-top:16px"></dl>
+                <div class="kpis" id="gp-kpis" aria-live="polite"></div>
+                <section class="bloque">
+                    <h3>Estado por módulo</h3>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>Módulo</th><th>Periodo</th><th class="num">Valor</th><th class="num">Falta</th><th>Fecha límite</th><th>Estado</th></tr></thead>
+                            <tbody id="gp-cobros"></tbody>
+                        </table>
+                    </div>
+                </section>
+                <section class="bloque">
+                    <div class="form-row" style="align-items:flex-end">
+                        <div style="flex:1 1 200px">
+                            <h3>Transacciones y recibos</h3>
+                            <p id="gp-conteo" class="texto-sec" aria-live="polite"></p>
+                        </div>
+                        <label class="campo campo-corto"><span>Tipo</span><select id="gp-tipo" onchange="renderPagosPersona()"><option value="">Todos</option><option value="MATRICULA">Módulos</option><option value="CERTIFICADO">Certificado</option></select></label>
+                        <label class="campo campo-corto"><span>Estado</span><select id="gp-estado" onchange="renderPagosPersona()"><option value="">Todos</option><option value="ACCEPTED">Aprobado</option><option value="PENDING">Pendiente</option><option value="REJECTED">Rechazado</option><option value="ANULADO">Anulado</option></select></label>
+                        <button type="button" class="btn btn-secondary btn-sm" id="gp-exportar" onclick="exportarHistorialPersona()" disabled>Exportar historial (CSV)</button>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>Fecha</th><th>Concepto y detalle</th><th>Medio / referencia</th><th class="num">Monto</th><th>Estado</th><th>Registrado / nota</th><th><span class="sr-only">Recibo</span></th></tr></thead>
+                            <tbody id="gp-pagos"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+
             <!-- Secretaría / Admin: abonos de matrícula -->
             <div id="sec-abonos" class="section-view">
                 <h2>Pagos de matrícula</h2>
@@ -1711,12 +1755,12 @@ const MENU = {
         DATOS_PERSONALES,
         { grupo: 'Gestión académica', icono: 'academica', items: [['docente', 'Registrar notas'], ['adm-matriculas', 'Matrículas'], ['adm-cursos', 'Cursos y asignaturas']] },
         { grupo: 'Administración', icono: 'admin', items: [['adm-usuarios', 'Usuarios'], ['adm-pagos', 'Pagos manuales'], ['abonos', 'Pagos de matrícula']] },
-        { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-cuentas', 'Vigencia de cuentas']] }
+        { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-pagos', 'Historial de pagos'], ['ger-cuentas', 'Vigencia de cuentas']] }
     ],
     Gerente: [
         { key: 'inicio', label: 'Inicio' },
         DATOS_PERSONALES,
-        { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-cuentas', 'Vigencia de cuentas']] }
+        { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-pagos', 'Historial de pagos'], ['ger-cuentas', 'Vigencia de cuentas']] }
     ],
     Secretaria: [
         { key: 'inicio', label: 'Inicio' },
@@ -1729,7 +1773,7 @@ const ACCESOS = {
     Estudiante: [['notas', 'Mis calificaciones', 'academica'], ['certificados', 'Generar certificado', 'tramites'], ['pagos', 'Pagar en línea', 'financiera']],
     Docente: [['docente', 'Registrar notas', 'academica'], ['datos', 'Mis datos', 'persona']],
     Administrador: [['adm-matriculas', 'Matricular estudiante', 'academica'], ['adm-usuarios', 'Crear usuario', 'admin'], ['docente', 'Registrar notas', 'academica']],
-    Gerente: [['ger-cartera', 'Inteligencia y cartera', 'financiera'], ['ger-cuentas', 'Vigencia de cuentas', 'admin']],
+    Gerente: [['ger-cartera', 'Inteligencia y cartera', 'financiera'], ['ger-pagos', 'Historial de pagos', 'financiera'], ['ger-cuentas', 'Vigencia de cuentas', 'admin']],
     Secretaria: [['abonos', 'Registrar pago de matrícula', 'financiera']]
 };
 
@@ -1831,7 +1875,7 @@ const LOADERS = {
     inicio: cargarInicio, datos: cargarDatos, notas: cargarNotas, historia: cargarHistoria, programa: cargarPrograma,
     docente: cargarDocente, certificados: cargarCertificados, pagos: cargarPagos, recibos: cargarPagos,
     'adm-usuarios': cargarAdmin, 'adm-cursos': cargarAdmin, 'adm-matriculas': cargarAdmin, 'adm-pagos': cargarAdmin,
-    'ger-cartera': cargarCartera, 'ger-cuentas': cargarCuentas, abonos: cargarAbonos
+    'ger-cartera': cargarCartera, 'ger-pagos': cargarPagosPersona, 'ger-cuentas': cargarCuentas, abonos: cargarAbonos
 };
 
 function irA(name) {
@@ -1974,10 +2018,11 @@ async function subirArchivo(url, archivo) {
 
 const sinTildes = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-// ---- Docente / Admin: notas en tabla editable ----
+// ---- Docente / Admin: asistencia y notas en tabla editable (GA - F006) ----
 let notaMinimaDoc = 3.2;
 const PESOS_CORTE = [0.3, 0.3, 0.4];
-const cambiosNotas = new Map(); // "matricula-corte" -> nota (número) o NaN si es inválida
+const cambiosNotas = new Map();       // "matricula-corte" -> nota (número) o NaN si es inválida
+const cambiosAsistencias = new Map(); // "matricula-semana" -> 'ASISTIO' | 'FALTA' | 'EXCUSA' | null
 
 async function cargarDocente() {
     const r = await api('/api/docente/asignaturas');
@@ -1992,30 +2037,39 @@ async function cargarDocente() {
 const asignaturaDoc = () => docData.find((x) => String(x.id) === $('doc-asig').value);
 
 function cambiarAsignatura() {
-    if (cambiosNotas.size && !confirm('Tienes notas sin guardar en esta asignatura. ¿Descartarlas?')) {
+    if ((cambiosNotas.size || cambiosAsistencias.size) && !confirm('Tienes notas o asistencias sin guardar en esta asignatura. ¿Descartarlas?')) {
         $('doc-asig').value = $('doc-asig').dataset.actual || $('doc-asig').value;
         return;
     }
     renderDocente();
 }
 
+const OPTS_ASIST = [['', '—'], ['ASISTIO', 'A'], ['FALTA', 'F'], ['EXCUSA', 'E']];
 function renderDocente() {
     const a = asignaturaDoc();
     $('doc-asig').dataset.actual = $('doc-asig').value;
     cambiosNotas.clear();
+    cambiosAsistencias.clear();
     $('doc-errores').hidden = true;
     const est = a ? a.estudiantes : [];
     // Sin asignaturas a cargo no hay planilla que descargar ni cargar
     $('doc-descargar').disabled = $('doc-cargar').disabled = !a;
-    $('doc-body').innerHTML = !a ? vacio(6, 'No tienes asignaturas a tu cargo. Pide a la secretaría que te asigne una en Administración > Cursos y asignaturas.')
+    $('doc-body').innerHTML = !a ? vacio(10, 'No tienes asignaturas a tu cargo. Pide a la secretaría que te asigne una en Administración > Cursos y asignaturas.')
         : est.length
-        ? est.map((s) => `<tr data-m="${s.matricula_id}" data-buscar="${esc(sinTildes([s.nombre, s.documento, s.username].join(' ')))}">
-            <td>${esc(s.nombre)}<span class="sub">${esc(s.documento || s.username)}</span></td>
-            ${s.notas.map((n, i) => `<td class="num"><input class="nota-input" type="text" inputmode="decimal" maxlength="4" data-c="${i + 1}"
-                data-orig="${n === null ? '' : Number(n)}" value="${n === null ? '' : Number(n).toFixed(1)}"
-                aria-label="Corte ${i + 1} de ${esc(s.nombre)}" oninput="editarNota(this)"></td>`).join('')}
-            <td class="num"><strong class="acum">${s.acumulado.toFixed(2)}</strong></td><td class="estado">${badgeNota(s.estado)}</td></tr>`).join('')
-        : vacio(6, 'Sin estudiantes matriculados en esta asignatura.');
+        ? est.map((s) => {
+            const asist = s.asistencias || [null, null, null, null];
+            return `<tr data-m="${s.matricula_id}" data-buscar="${esc(sinTildes([s.nombre, s.documento, s.username].join(' ')))}">
+                <td>${esc(s.nombre)}<span class="sub">${esc(s.documento || s.username)}</span></td>
+                ${asist.map((v, i) => `<td><select class="asist-select" data-s="${i + 1}" data-orig="${v || ''}" data-v="${v || ''}"
+                    aria-label="Asistencia semana ${i + 1} de ${esc(s.nombre)}" onchange="editarAsistencia(this)">
+                    ${OPTS_ASIST.map(([val, lbl]) => `<option value="${val}"${val === (v || '') ? ' selected' : ''}>${lbl}</option>`).join('')}
+                </select></td>`).join('')}
+                ${s.notas.map((n, i) => `<td class="num"><input class="nota-input" type="text" inputmode="decimal" maxlength="4" data-c="${i + 1}"
+                    data-orig="${n === null ? '' : Number(n)}" value="${n === null ? '' : Number(n).toFixed(1)}"
+                    aria-label="Corte ${i + 1} de ${esc(s.nombre)}" oninput="editarNota(this)"></td>`).join('')}
+                <td class="num"><strong class="acum">${s.acumulado.toFixed(2)}</strong></td><td class="estado">${badgeNota(s.estado)}</td></tr>`;
+        }).join('')
+        : vacio(10, 'Sin estudiantes matriculados en esta asignatura.');
     filtrarDocente();
     actualizarCambios();
 }
@@ -2040,6 +2094,18 @@ function leerNota(txt) {
     return Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n * 100) / 100 : NaN;
 }
 
+function editarAsistencia(select) {
+    const tr = select.closest('tr');
+    const clave = `${tr.dataset.m}-${select.dataset.s}`;
+    const val = select.value || null;
+    const orig = select.dataset.orig || null;
+    select.dataset.v = val || '';
+    if (val === orig) cambiosAsistencias.delete(clave);
+    else cambiosAsistencias.set(clave, val);
+    select.classList.toggle('cambiada', cambiosAsistencias.has(clave));
+    actualizarCambios();
+}
+
 function editarNota(input) {
     const tr = input.closest('tr');
     const clave = `${tr.dataset.m}-${input.dataset.c}`;
@@ -2062,19 +2128,25 @@ function editarNota(input) {
 
 function actualizarCambios() {
     const invalidas = [...cambiosNotas.values()].filter((v) => Number.isNaN(v)).length;
-    const validas = cambiosNotas.size - invalidas;
-    $('doc-cambios').textContent = !cambiosNotas.size ? ''
+    const validasNotas = cambiosNotas.size - invalidas;
+    const validasAsist = cambiosAsistencias.size;
+    const partes = [];
+    if (validasNotas) partes.push(`${validasNotas} nota(s)`);
+    if (validasAsist) partes.push(`${validasAsist} asistencia(s)`);
+    $('doc-cambios').textContent = !(cambiosNotas.size || validasAsist) ? ''
         : invalidas ? `${invalidas} nota(s) inválida(s): deben estar entre 0.0 y 5.0 (no se pueden dejar vacías si ya tenían nota)`
-        : `${validas} nota(s) sin guardar`;
+        : `${partes.join(' y ')} sin guardar`;
     $('doc-cambios').classList.toggle('con-error', invalidas > 0);
-    $('doc-guardar').disabled = !validas || invalidas > 0;
+    $('doc-guardar').disabled = (!validasNotas && !validasAsist) || invalidas > 0;
 }
 
 const guardarNotas = (btn) => conCarga(btn, async () => {
     try {
         const notas = [...cambiosNotas].map(([k, nota]) => { const [m, c] = k.split('-'); return { matricula_id: +m, corte: +c, nota }; });
-        const r = await api('/api/docente/notas/lote', { method: 'POST', body: { asignatura_id: $('doc-asig').value, notas } });
+        const asistencias = [...cambiosAsistencias].map(([k, estado]) => { const [m, s] = k.split('-'); return { matricula_id: +m, semana: +s, estado }; });
+        const r = await api('/api/docente/notas/lote', { method: 'POST', body: { asignatura_id: $('doc-asig').value, notas, asistencias } });
         cambiosNotas.clear();
+        cambiosAsistencias.clear();
         msg(r.message);
         await cargarDocente();
     } catch (e) { msg(e.message, false); }
@@ -2082,11 +2154,11 @@ const guardarNotas = (btn) => conCarga(btn, async () => {
 
 const descargarPlanilla = (btn) => conCarga(btn, async () => {
     if (!asignaturaDoc()) return msg('No tienes asignaturas a tu cargo', false);
-    try { await descargarArchivo('/api/docente/plantilla/' + $('doc-asig').value, 'notas.xlsx'); }
+    try { await descargarArchivo('/api/docente/plantilla/' + $('doc-asig').value, 'planilla-ga-f006.xlsx'); }
     catch (e) { msg(e.message, false); }
 });
 
-// Sube la planilla llena: las notas se ponen en la tabla para revisarlas; se guardan con "Guardar cambios"
+// Sube la planilla llena (GA-F006 o Notas): notas y asistencias se cargan en la tabla para revisar; se guardan con "Guardar cambios"
 const cargarPlanilla = (input) => {
     const archivo = input.files[0];
     input.value = '';
@@ -2095,18 +2167,27 @@ const cargarPlanilla = (input) => {
         try {
             const r = await subirArchivo('/api/docente/plantilla/' + $('doc-asig').value, archivo);
             let puestas = 0;
-            r.notas.forEach((n) => {
+            (r.notas || []).forEach((n) => {
                 const inp = document.querySelector(`#doc-body tr[data-m="${n.matricula_id}"] .nota-input[data-c="${n.corte}"]`);
                 if (!inp) return;
                 inp.value = n.nota.toFixed(1);
                 editarNota(inp);
                 puestas++;
             });
+            (r.asistencias || []).forEach((a) => {
+                const sel = document.querySelector(`#doc-body tr[data-m="${a.matricula_id}"] .asist-select[data-s="${a.semana}"]`);
+                if (!sel) return;
+                sel.value = a.estado || '';
+                editarAsistencia(sel);
+                puestas++;
+            });
             $('doc-errores').hidden = !r.errores.length;
             $('doc-errores').innerHTML = r.errores.length ? `<strong>Revisa estas filas del Excel:</strong><ul>${r.errores.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : '';
-            const cambios = [...cambiosNotas.values()].filter((v) => !Number.isNaN(v)).length;
-            msg(cambios ? `Planilla leída: ${cambios} nota(s) nueva(s) o cambiada(s). Revísalas y pulsa "Guardar cambios".`
-                : puestas ? 'La planilla no trae notas distintas a las que ya están guardadas.' : 'La planilla no trae notas.', !r.errores.length);
+            const cambiosN = [...cambiosNotas.values()].filter((v) => !Number.isNaN(v)).length;
+            const cambiosA = cambiosAsistencias.size;
+            const totalCambios = cambiosN + cambiosA;
+            msg(totalCambios ? `Planilla ${r.formato || ''} leída: ${cambiosN} nota(s) y ${cambiosA} asistencia(s) nuevas o cambiadas. Revísalas y pulsa "Guardar cambios".`
+                : puestas ? 'La planilla no trae notas ni asistencias distintas a las que ya están guardadas.' : 'La planilla no trae notas ni asistencias.', !r.errores.length);
         } catch (e) { msg(e.message, false); }
     });
 };
@@ -2157,7 +2238,7 @@ async function cargarPagos() {
         : vacio(6, 'Sin pagos todavía.');
     // Módulos: lo que debe y las 3 formas de pagar (los valores los calcula el servidor)
     $('mat-cobros').innerHTML = m.cobros.length ? m.cobros.map((c) => {
-        const est = c.saldo <= 0 ? 'PAZ_Y_SALVO' : !c.exigible ? null : c.dias < 0 ? 'PLAZO_VENCIDO' : c.dias <= 7 ? 'POR_VENCER' : 'ABONO_PARCIAL';
+        const est = estadoCobro(c);
         return `<tr><td>${esc(c.concepto)}</td><td class="num">${COP(c.valor_total)}</td><td class="num">${COP(c.saldo)}</td>
             <td>${fechaCorta(c.fecha_limite_pago)}</td>
             <td>${est ? `<span class="est-pago est-${est}">${est === 'PAZ_Y_SALVO' ? 'Pagado' : ESTADOS_PAGO[est]}</span>` : '<span class="celda-sec">Próximo</span>'}</td></tr>`;
@@ -2453,6 +2534,7 @@ const COP = (n) => '$ ' + Math.round(Number(n) || 0).toLocaleString('es-CO');
 const fechaCorta = (s) => { if (!s) return '-'; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }); };
 const ESTADOS_PAGO = { PAZ_Y_SALVO: 'Paz y Salvo', ABONO_PARCIAL: 'Abono Parcial', POR_VENCER: 'Por Vencer', PLAZO_VENCIDO: 'Plazo Vencido' };
 const COLORES_PAGO = { PAZ_Y_SALVO: '#0f7b5f', ABONO_PARCIAL: '#1d3a8a', POR_VENCER: '#c99a2e', PLAZO_VENCIDO: '#d9776a' };
+const estadoCobro = (c) => (c.saldo <= 0 ? 'PAZ_Y_SALVO' : !c.exigible ? null : c.dias < 0 ? 'PLAZO_VENCIDO' : c.dias <= 7 ? 'POR_VENCER' : 'ABONO_PARCIAL');
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 const promedio = (xs) => { const v = xs.filter((x) => x !== null && x !== undefined); return v.length ? Math.round((v.reduce((s, x) => s + x, 0) / v.length) * 100) / 100 : null; };
 const celular = (t) => { const d = String(t || '').replace(/\D/g, ''); const n = d.length === 12 && d.startsWith('57') ? d.slice(2) : d; return /^3\d{9}$/.test(n) ? n : null; };
@@ -2549,7 +2631,7 @@ function renderCartera() {
             <td class="num"><strong>${COP(f.saldo)}</strong></td>
             <td>${fechaCorta(f.fecha_limite_pago)}<span class="celda-sec">${etiquetaPlazo(f)}</span></td>
             <td class="num">${fmt(f.promedio)}${f.alerta ? '<span class="alerta-des">Alerta de deserción</span>' : ''}</td>
-            <td>${wa}</td></tr>`;
+            <td><div class="acciones-fila"><button type="button" class="btn btn-secondary btn-sm" onclick="verHistorialPersona(${f.id})">Historial de pagos</button>${wa}</div></td></tr>`;
     }).join('') : vacio(8, 'Ningún estudiante coincide con los filtros');
     dibujarGraficas(filas);
 }
@@ -2598,16 +2680,147 @@ function dibujarGraficas(filas) {
 }
 
 // CSV UTF-8 con BOM y ';' (abre bien en Excel); evita que un valor se interprete como fórmula
-function exportarCartera() {
+function descargarCsv(nombreArchivo, cab, filas) {
     const celda = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\uFEFF' + [cab, ...filas].map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = nombreArchivo;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function exportarCartera() {
     const cab = ['Estudiante', 'Documento', 'Municipio', 'Teléfono', 'Programa', 'Jornada', 'Estado de matrícula', 'Valor total', 'Pagado', 'Falta por pagar', 'Fecha límite', 'Plazo', 'Promedio', 'Alerta de deserción', 'Estado académico'];
     const filas = filasCartera().map((f) => [f.nombre, docTexto(f), f.municipio, f.telefono, f.programa, f.jornada, ESTADOS_PAGO[f.estado_pago],
         f.valor_total, f.pagado, f.saldo, f.fecha_limite_pago, etiquetaPlazo(f), f.promedio ?? '', f.alerta ? 'Sí' : 'No', f.estado_academico]);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['﻿' + [cab, ...filas].map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    a.download = `cartera-cepdeco-${carData.periodo}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    descargarCsv(`cartera-cepdeco-${carData.periodo}.csv`, cab, filas);
+}
+
+// ---- Gerencia: historial de pagos por persona ----
+let gpPersonas = [];
+let gpDetalle = null;
+let gpDestinoId = '';
+
+function verHistorialPersona(id) {
+    gpDestinoId = String(id);
+    irA('ger-pagos');
+}
+
+async function cargarPagosPersona() {
+    const d = await api('/api/gerente/cartera');
+    gpPersonas = d.filas || [];
+    filtrarPagosPersona();
+}
+
+function filtrarPagosPersona() {
+    const q = sinTildes($('gp-buscar').value).trim();
+    const prev = gpDestinoId || $('gp-est').value;
+    gpDestinoId = '';
+    const lista = gpPersonas.filter((f) => coincidePersona([f.nombre, f.programa], [f.documento, f.telefono], q));
+    $('gp-est').innerHTML = lista.length
+        ? lista.map((f) => `<option value="${f.id}">${esc(f.nombre)} · ${esc(docTexto(f) || 'sin documento')}${f.programa ? ' · ' + esc(f.programa) : ''}</option>`).join('')
+        : '<option value="">Ningún estudiante coincide</option>';
+    if (prev && lista.some((f) => String(f.id) === prev)) $('gp-est').value = prev;
+    mostrarPagosPersona();
+}
+
+async function mostrarPagosPersona() {
+    const id = $('gp-est').value;
+    if (!id) {
+        gpDetalle = null;
+        $('gp-persona').hidden = true;
+        $('gp-kpis').innerHTML = '';
+        $('gp-cobros').innerHTML = vacio(6, 'Elige un estudiante');
+        $('gp-pagos').innerHTML = vacio(7, 'Elige un estudiante');
+        $('gp-conteo').textContent = '';
+        $('gp-exportar').disabled = true;
+        return;
+    }
+    try {
+        const d = await api(`/api/gerente/personas/${id}/pagos`);
+        if ($('gp-est').value !== id) return;
+        gpDetalle = d;
+        const p = d.persona;
+        const prog = p.programa ? (p.programa_tipo === 'CURSO' ? p.programa : `Técnico Laboral en ${p.programa}`) : 'Sin programa';
+        $('gp-persona').innerHTML =
+            dato('Estudiante', `${esc(p.nombre)} <span class="celda-sec">@${esc(p.username)}</span>`) +
+            dato('Documento', esc(docTexto(p) || 'Sin documento')) +
+            dato('Programa y jornada', esc([prog, p.jornada].filter(Boolean).join(' · '))) +
+            dato('Contacto', esc([p.telefono, p.municipio].filter(Boolean).join(' · ') || 'Sin registrar')) +
+            dato('Cuenta', `<span class="est-pago est-${p.estado_cuenta}">${ESTADOS_CUENTA[p.estado_cuenta] || esc(p.estado_cuenta)}</span>`);
+        $('gp-persona').hidden = false;
+
+        const r = d.resumen;
+        const kpi = (t, v, sub) => `<div class="kpi"><small>${t}</small><strong>${v}</strong><span>${sub}</span></div>`;
+        $('gp-kpis').innerHTML =
+            kpi('Total pagado (histórico)', COP(r.totalPagado), `${r.cantidadAprobados} pago${r.cantidadAprobados === 1 ? '' : 's'} aprobado${r.cantidadAprobados === 1 ? '' : 's'}`) +
+            kpi('Matrículas pagadas', COP(r.totalMatriculas), d.cobros.length ? `Falta ${COP(d.saldoTotal)} (${COP(d.saldoExigible)} exigible)` : 'Sin módulos registrados') +
+            kpi('Certificados pagados', COP(r.totalCertificados), `${r.cantidadCertificados} trámite${r.cantidadCertificados === 1 ? '' : 's'}`) +
+            kpi('Último pago aprobado', r.ultimoPago ? COP(r.ultimoPago.monto) : 'Sin pagos', r.ultimoPago ? new Date(r.ultimoPago.fecha).toLocaleDateString('es-CO') : 'Ninguno registrado');
+
+        $('gp-cobros').innerHTML = d.cobros.length ? d.cobros.map((c) => {
+            const est = estadoCobro(c);
+            return `<tr><td>${esc(c.concepto)}</td><td>${esc(c.periodo)}</td><td class="num">${COP(c.valor_total)}</td>
+                <td class="num"><strong>${COP(c.saldo)}</strong></td><td>${fechaCorta(c.fecha_limite_pago)}</td>
+                <td>${est ? `<span class="est-pago est-${est}">${est === 'PAZ_Y_SALVO' ? 'Pagado' : ESTADOS_PAGO[est]}</span>` : '<span class="celda-sec">Próximo</span>'}</td></tr>`;
+        }).join('') : vacio(6, 'Este estudiante aún no tiene módulos registrados');
+
+        renderPagosPersona();
+    } catch (e) { msg(e.message, false); }
+}
+
+function pagosPersonaFiltrados() {
+    if (!gpDetalle) return [];
+    const tipo = $('gp-tipo').value;
+    const estado = $('gp-estado').value;
+    return gpDetalle.pagos.filter((p) => (!tipo || p.tipo === tipo) && (!estado || p.estado === estado));
+}
+
+function renderPagosPersona() {
+    if (!gpDetalle) return;
+    const lista = pagosPersonaFiltrados();
+    $('gp-conteo').textContent = `${lista.length} de ${gpDetalle.pagos.length} transacción${gpDetalle.pagos.length === 1 ? '' : 'es'}`;
+    $('gp-exportar').disabled = !lista.length;
+    $('gp-pagos').innerHTML = lista.length ? lista.map((p) => {
+        const [txt, cls] = ESTADOS[p.estado] || [p.estado, 'status-pending'];
+        const esManual = p.medio === 'ePayco' && String(p.ref_epayco || '').startsWith('MANUAL-');
+        const concepto = p.tipo === 'MATRICULA' ? 'Módulos de matrícula' : 'Certificado';
+        const detalle = p.tipo === 'MATRICULA'
+            ? (p.aplicado_a ? esc(p.aplicado_a) : 'Sin módulos asignados')
+            : (p.certificado_codigo ? `Certificado ${esc(p.certificado_codigo)}` : 'Pendiente por generar');
+        const medioTxt = esManual ? 'Pago manual (Admin)' : esc(p.medio);
+        const refTxt = p.ref_epayco ? `Ref. ${esc(p.ref_epayco)}` : esc(p.referencia_pago);
+        const metaTxt = [p.banco, p.franquicia].filter(Boolean).join(' · ');
+        const regTxt = p.registrado_por ? esc(p.registrado_por) : (esManual ? esc(p.ref_epayco.replace(/^MANUAL-/, '')) : (p.medio === 'ePayco' ? 'ePayco en línea' : '-'));
+        const rec = ['ACCEPTED', 'ANULADO'].includes(p.estado)
+            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="verRecibo(${p.id})">Recibo PDF</button>` : '';
+        return `<tr>
+            <td>${new Date(p.created_at).toLocaleString('es-CO')}</td>
+            <td><strong>${concepto}</strong><span class="celda-sec">${detalle}</span></td>
+            <td>${medioTxt}<span class="celda-sec">${refTxt}${metaTxt ? ' · ' + esc(metaTxt) : ''}</span></td>
+            <td class="num"><strong>${COP(p.monto)}</strong></td>
+            <td><span class="badge-status ${cls}">${txt}</span></td>
+            <td>${regTxt}${p.nota ? `<span class="celda-sec">${esc(p.nota)}</span>` : ''}</td>
+            <td>${rec}</td></tr>`;
+    }).join('') : vacio(7, gpDetalle.pagos.length ? 'Ningún pago coincide con los filtros' : 'Esta persona aún no tiene pagos registrados');
+}
+
+function exportarHistorialPersona() {
+    if (!gpDetalle) return;
+    const p = gpDetalle.persona;
+    const filas = pagosPersonaFiltrados().map((t) => [
+        new Date(t.created_at).toLocaleString('es-CO'),
+        t.tipo === 'MATRICULA' ? 'Módulos' : 'Certificado',
+        t.aplicado_a || (t.certificado_codigo ? `Certificado ${t.certificado_codigo}` : ''),
+        t.medio,
+        t.ref_epayco || t.referencia_pago,
+        t.monto,
+        (ESTADOS[t.estado] && ESTADOS[t.estado][0]) || t.estado,
+        t.registrado_por || (t.medio === 'ePayco' ? 'ePayco' : ''),
+        t.nota || ''
+    ]);
+    const slug = sinTildes(p.nombre || 'persona').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || p.id;
+    descargarCsv(`pagos-${slug}.csv`, ['Fecha', 'Tipo', 'Detalle', 'Medio', 'Referencia', 'Monto', 'Estado', 'Registrado por', 'Nota'], filas);
 }
 
 // ---- Gerencia: vigencia de cuentas ----

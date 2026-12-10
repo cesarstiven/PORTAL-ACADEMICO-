@@ -332,6 +332,17 @@ JOIN programas p ON p.nombre = m.programa JOIN asignaturas a ON a.nombre = m.asi
 ON CONFLICT (programa_id, asignatura_id) DO UPDATE SET nivel = EXCLUDED.nivel;
 DROP TABLE malla_cepdeco;
 
+-- Asistencia semanal por matrícula (formato GA - F006: Sem 1 a Sem 4)
+CREATE TABLE IF NOT EXISTS asistencias (
+    id SERIAL PRIMARY KEY,
+    matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE CASCADE,
+    semana SMALLINT NOT NULL CHECK (semana BETWEEN 1 AND 4),
+    estado VARCHAR(10) NOT NULL CHECK (estado IN ('ASISTIO', 'FALTA', 'EXCUSA')),
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (matricula_id, semana)
+);
+CREATE INDEX IF NOT EXISTS asistencias_matricula_idx ON asistencias (matricula_id);
+
 -- ---------- Seguridad: cerrar la API pública de Supabase ----------
 -- El portal entra solo por el servidor (rol postgres, dueño de las tablas, que no se ve afectado por RLS).
 -- Con RLS activo y SIN políticas, los roles públicos de Supabase (anon / authenticated) no pueden leer ni escribir nada.

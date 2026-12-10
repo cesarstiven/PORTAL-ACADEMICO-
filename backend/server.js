@@ -375,7 +375,22 @@ app.get('/api/notas', auth, rol('Estudiante'), async (req, res) => {
 });
 
 // ---------- Docente / Admin: gestión de notas ----------
+// Garantiza que la tabla asistencias exista aunque schema.sql no se haya vuelto a ejecutar manualmente
+let asistenciasListas = null;
+const asegurarAsistencias = () => (asistenciasListas ||= db.query(
+    `CREATE TABLE IF NOT EXISTS asistencias (
+        id SERIAL PRIMARY KEY,
+        matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE CASCADE,
+        semana SMALLINT NOT NULL CHECK (semana BETWEEN 1 AND 4),
+        estado VARCHAR(10) NOT NULL CHECK (estado IN ('ASISTIO', 'FALTA', 'EXCUSA')),
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (matricula_id, semana)
+    );
+    CREATE INDEX IF NOT EXISTS asistencias_matricula_idx ON asistencias (matricula_id);`
+).catch((e) => { asistenciasListas = null; throw e; }));
+
 app.get('/api/docente/asignaturas', auth, rol('Docente', 'Administrador'), async (req, res) => {
+    await asegurarAsistencias();
     const esAdmin = req.user.rol === 'Administrador';
     const asig = await db.query(
         `SELECT id, nombre FROM asignaturas ${esAdmin ? '' : 'WHERE docente_id = $1'} ORDER BY nombre`,
@@ -388,10 +403,15 @@ app.get('/api/docente/asignaturas', auth, rol('Docente', 'Administrador'), async
             `SELECT m.id AS matricula_id, m.asignatura_id, u.nombre_completo, u.username, u.documento,
                     MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
                     MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
-                    MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
+                    MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3,
+                    MAX(CASE WHEN asis.semana = 1 THEN asis.estado END) AS s1,
+                    MAX(CASE WHEN asis.semana = 2 THEN asis.estado END) AS s2,
+                    MAX(CASE WHEN asis.semana = 3 THEN asis.estado END) AS s3,
+                    MAX(CASE WHEN asis.semana = 4 THEN asis.estado END) AS s4
              FROM matriculas m
              JOIN usuarios u ON u.id = m.estudiante_id
              LEFT JOIN calificaciones c ON c.matricula_id = m.id
+             LEFT JOIN asistencias asis ON asis.matricula_id = m.id
              WHERE m.asignatura_id = ANY($1)
              GROUP BY m.id, m.asignatura_id, u.nombre_completo, u.username, u.documento
              ORDER BY u.nombre_completo`,
@@ -411,6 +431,7 @@ app.get('/api/docente/asignaturas', auth, rol('Docente', 'Administrador'), async
                     nombre: s.nombre_completo,
                     username: s.username,
                     documento: s.documento,
+                    asistencias: [s.s1 || null, s.s2 || null, s.s3 || null, s.s4 || null],
                     ...resumenNotas(s.c1, s.c2, s.c3)
                 }))
         }))
@@ -442,7 +463,11 @@ app.post('/api/docente/notas', auth, rol('Docente', 'Administrador'), async (req
 
 // Asignatura a cargo de quien consulta (el administrador puede ver todas)
 async function asignaturaPermitida(req, id) {
-    const r = await db.query('SELECT id, nombre, docente_id FROM asignaturas WHERE id = $1', [parseInt(id, 10) || 0]);
+    const r = await db.query(
+        `SELECT a.id, a.nombre, a.docente_id, u.nombre_completo AS docente_nombre
+         FROM asignaturas a LEFT JOIN usuarios u ON u.id = a.docente_id WHERE a.id = $1`,
+        [parseInt(id, 10) || 0]
+    );
     const a = r.rows[0];
     if (!a) throw httpError(404, 'Asignatura no encontrada');
     if (req.user.rol === 'Docente' && a.docente_id !== req.user.id) throw httpError(403, 'Esta asignatura no está a tu cargo');
@@ -450,63 +475,143 @@ async function asignaturaPermitida(req, id) {
 }
 
 async function estudiantesDeAsignatura(asignaturaId) {
+    await asegurarAsistencias();
     const r = await db.query(
-        `SELECT m.id AS matricula_id, u.nombre_completo AS nombre, u.username, u.documento,
+        `SELECT m.id AS matricula_id, u.nombre_completo AS nombre, u.username, u.documento, u.jornada,
                 MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
                 MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
-                MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
+                MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3,
+                MAX(CASE WHEN asis.semana = 1 THEN asis.estado END) AS s1,
+                MAX(CASE WHEN asis.semana = 2 THEN asis.estado END) AS s2,
+                MAX(CASE WHEN asis.semana = 3 THEN asis.estado END) AS s3,
+                MAX(CASE WHEN asis.semana = 4 THEN asis.estado END) AS s4
          FROM matriculas m JOIN usuarios u ON u.id = m.estudiante_id
          LEFT JOIN calificaciones c ON c.matricula_id = m.id
+         LEFT JOIN asistencias asis ON asis.matricula_id = m.id
          WHERE m.asignatura_id = $1
-         GROUP BY m.id, u.nombre_completo, u.username, u.documento ORDER BY u.nombre_completo`,
+         GROUP BY m.id, u.nombre_completo, u.username, u.documento, u.jornada ORDER BY u.nombre_completo`,
         [asignaturaId]
     );
-    return r.rows.map((s) => ({ ...s, ...resumenNotas(s.c1, s.c2, s.c3) }));
+    return r.rows.map((s) => ({
+        ...s,
+        asistencias: [s.s1 || null, s.s2 || null, s.s3 || null, s.s4 || null],
+        ...resumenNotas(s.c1, s.c2, s.c3)
+    }));
 }
 
 const matriculasDe = async (asignaturaId) =>
     new Set((await db.query('SELECT id FROM matriculas WHERE asignatura_id = $1', [asignaturaId])).rows.map((r) => r.id));
 
-// Guardar varias notas de una asignatura en una sola operación (tabla editable o Excel)
+// Guardar varias notas y/o asistencias de una asignatura en una sola operación (tabla editable o Excel GA-F006)
+const ESTADOS_ASISTENCIA = ['ASISTIO', 'FALTA', 'EXCUSA'];
 app.post('/api/docente/notas/lote', auth, rol('Docente', 'Administrador'), async (req, res) => {
+    await asegurarAsistencias();
     const a = await asignaturaPermitida(req, req.body?.asignatura_id);
-    const lista = Array.isArray(req.body?.notas) ? req.body.notas : [];
-    if (!lista.length) return res.status(400).json({ success: false, message: 'No hay notas para guardar' });
-    if (lista.length > 3000) return res.status(400).json({ success: false, message: 'Demasiadas notas en una sola carga' });
-    const notas = lista.map((n) => ({ m: parseInt(n.matricula_id, 10), c: parseInt(n.corte, 10), v: Number(n.nota) }));
+    const listaNotas = Array.isArray(req.body?.notas) ? req.body.notas : [];
+    const listaAsist = Array.isArray(req.body?.asistencias) ? req.body.asistencias : [];
+    if (!listaNotas.length && !listaAsist.length) return res.status(400).json({ success: false, message: 'No hay notas ni asistencias para guardar' });
+    if (listaNotas.length > 3000 || listaAsist.length > 4000) return res.status(400).json({ success: false, message: 'Demasiados registros en una sola carga' });
+
+    const notas = listaNotas.map((n) => ({ m: parseInt(n.matricula_id, 10), c: parseInt(n.corte, 10), v: Number(n.nota) }));
     if (notas.some((n) => !Number.isInteger(n.m) || ![1, 2, 3].includes(n.c) || !Number.isFinite(n.v) || n.v < 0 || n.v > 5)) {
         return res.status(400).json({ success: false, message: 'Hay notas inválidas: deben estar entre 0.0 y 5.0' });
     }
-    const validos = await matriculasDe(a.id);
-    if (notas.some((n) => !validos.has(n.m))) {
-        return res.status(400).json({ success: false, message: 'Alguna nota es de un estudiante que no está matriculado en esta asignatura' });
+    const asist = listaAsist.map((x) => ({
+        m: parseInt(x.matricula_id, 10),
+        s: parseInt(x.semana, 10),
+        e: x.estado === null || x.estado === '' ? null : String(x.estado).toUpperCase()
+    }));
+    if (asist.some((x) => !Number.isInteger(x.m) || ![1, 2, 3, 4].includes(x.s) || (x.e !== null && !ESTADOS_ASISTENCIA.includes(x.e)))) {
+        return res.status(400).json({ success: false, message: 'Hay asistencias inválidas (usa Asistió, Falta o Excusa en Sem 1-4)' });
     }
-    // Si una matrícula y corte vienen repetidos, gana el último
-    const unicas = [...new Map(notas.map((n) => [`${n.m}-${n.c}`, n])).values()];
-    await db.query(
-        `INSERT INTO calificaciones (matricula_id, corte, nota)
-         SELECT * FROM unnest($1::int[], $2::int[], $3::numeric[])
-         ON CONFLICT (matricula_id, corte) DO UPDATE SET nota = EXCLUDED.nota, updated_at = CURRENT_TIMESTAMP`,
-        [unicas.map((n) => n.m), unicas.map((n) => n.c), unicas.map((n) => Math.round(n.v * 100) / 100)]
-    );
-    res.json({ success: true, message: `${unicas.length} nota(s) guardada(s) en ${a.nombre}` });
+
+    const validos = await matriculasDe(a.id);
+    if (notas.some((n) => !validos.has(n.m)) || asist.some((x) => !validos.has(x.m))) {
+        return res.status(400).json({ success: false, message: 'Algún registro pertenece a un estudiante que no está matriculado en esta asignatura' });
+    }
+
+    // Si una matrícula y corte/semana vienen repetidos, gana el último
+    const notasUnicas = [...new Map(notas.map((n) => [`${n.m}-${n.c}`, n])).values()];
+    const asistUnicas = [...new Map(asist.map((x) => [`${x.m}-${x.s}`, x])).values()];
+    const cli = await db.pool.connect();
+    try {
+        await cli.query('BEGIN');
+        if (notasUnicas.length) {
+            await cli.query(
+                `INSERT INTO calificaciones (matricula_id, corte, nota)
+                 SELECT * FROM unnest($1::int[], $2::int[], $3::numeric[])
+                 ON CONFLICT (matricula_id, corte) DO UPDATE SET nota = EXCLUDED.nota, updated_at = CURRENT_TIMESTAMP`,
+                [notasUnicas.map((n) => n.m), notasUnicas.map((n) => n.c), notasUnicas.map((n) => Math.round(n.v * 100) / 100)]
+            );
+        }
+        const borrarAsist = asistUnicas.filter((x) => x.e === null);
+        if (borrarAsist.length) {
+            await cli.query(
+                `DELETE FROM asistencias a USING unnest($1::int[], $2::int[]) AS d(m, s)
+                 WHERE a.matricula_id = d.m AND a.semana = d.s`,
+                [borrarAsist.map((x) => x.m), borrarAsist.map((x) => x.s)]
+            );
+        }
+        const guardarAsist = asistUnicas.filter((x) => x.e !== null);
+        if (guardarAsist.length) {
+            await cli.query(
+                `INSERT INTO asistencias (matricula_id, semana, estado)
+                 SELECT * FROM unnest($1::int[], $2::int[], $3::varchar[])
+                 ON CONFLICT (matricula_id, semana) DO UPDATE SET estado = EXCLUDED.estado, updated_at = CURRENT_TIMESTAMP`,
+                [guardarAsist.map((x) => x.m), guardarAsist.map((x) => x.s), guardarAsist.map((x) => x.e)]
+            );
+        }
+        await cli.query('COMMIT');
+    } catch (e) {
+        await cli.query('ROLLBACK');
+        throw e;
+    } finally {
+        cli.release();
+    }
+
+    const partes = [];
+    if (notasUnicas.length) partes.push(`${notasUnicas.length} nota(s)`);
+    if (asistUnicas.length) partes.push(`${asistUnicas.length} asistencia(s)`);
+    res.json({ success: true, message: `${partes.join(' y ')} guardada(s) en ${a.nombre}` });
 });
 
-// Planilla Excel de la asignatura con sus estudiantes (para llenar fuera del portal)
+// Planilla Excel GA-F006 de la asignatura con sus estudiantes (para llenar fuera del portal)
+const SEMESTRE_TXT = { 1: 'PRIMER SEMESTRE', 2: 'SEGUNDO SEMESTRE', 3: 'TERCER SEMESTRE' };
 app.get('/api/docente/plantilla/:id', auth, rol('Docente', 'Administrador'), async (req, res) => {
     const a = await asignaturaPermitida(req, req.params.id);
-    const est = await estudiantesDeAsignatura(a.id);
-    const nombre = `notas-${a.nombre.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase()}.xlsx`;
-    await excel.enviar(res, excel.plantillaNotas(a, est), nombre);
+    const [est, progRes] = await Promise.all([
+        estudiantesDeAsignatura(a.id),
+        db.query(
+            `SELECT p.nombre, p.tipo, p.unidad, pa.nivel
+             FROM programa_asignaturas pa JOIN programas p ON p.id = pa.programa_id
+             WHERE pa.asignatura_id = $1 ORDER BY p.nombre`,
+            [a.id]
+        )
+    ]);
+    const cursos = progRes.rows.map((p) => nombrePrograma(p.nombre, p.tipo));
+    const niveles = [...new Set(progRes.rows.map((p) => (p.unidad === 'mes' ? `Mes ${p.nivel}` : (SEMESTRE_TXT[p.nivel] || `Semestre ${p.nivel}`))))];
+    const jornadas = [...new Set(est.map((s) => s.jornada).filter(Boolean))];
+    const meta = {
+        id: a.id,
+        nombre: a.nombre,
+        docente: a.docente_nombre || '',
+        curso: cursos.length ? cursos.join(' / ') : 'General',
+        semestre: niveles.join(' / '),
+        jornada: jornadas.join(' / '),
+        periodo: periodoActual().replace('-', '/')
+    };
+    const nombre = `planilla-ga-f006-${a.nombre.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase()}.xlsx`;
+    await excel.enviar(res, await excel.plantillaNotas(meta, est), nombre);
 });
 
-// Lee una planilla llena y devuelve las notas para revisarlas en la tabla (no guarda nada)
+// Lee una planilla llena (GA-F006 .xlsx, .xls o .csv, o Notas) y devuelve notas y asistencias para revisarlas en la tabla (no guarda nada)
 app.post('/api/docente/plantilla/:id', auth, rol('Docente', 'Administrador'), subirExcel, async (req, res) => {
     const a = await asignaturaPermitida(req, req.params.id);
-    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ success: false, message: 'Selecciona un archivo de Excel' });
-    const wb = await excel.leer(req.body);
-    const { notas, errores } = excel.leerNotas(wb, a.id, await matriculasDe(a.id));
-    res.json({ success: true, notas, errores });
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ success: false, message: 'Selecciona un archivo de Excel (.xlsx / .xls) o CSV' });
+    const wb = await excel.leer(req.body, true);
+    const est = await estudiantesDeAsignatura(a.id);
+    const { notas, asistencias, errores, formato } = excel.leerNotas(wb, a.id, est);
+    res.json({ success: true, notas, asistencias, errores, formato });
 });
 
 // ---------- Administrador ----------
@@ -1212,6 +1317,74 @@ app.post('/api/estudiantes/:id/modulos', auth, rol('Secretaria', 'Administrador'
 // Estado de matrícula de un estudiante (Secretaria, Admin y Gerente)
 app.get('/api/estudiantes/:id/matricula', auth, rol('Secretaria', 'Administrador', 'Gerente'), async (req, res) => {
     res.json({ success: true, ...(await estadoMatricula(parseInt(req.params.id, 10) || 0)) });
+});
+
+// Gerencia: historial completo de pagos por persona (matrículas + certificados, todos los estados)
+app.get('/api/gerente/personas/:id/pagos', auth, rol('Gerente', 'Administrador', 'Secretaria'), async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Persona inválida');
+
+    const pr = await db.query(
+        `SELECT u.id, u.nombre_completo AS nombre, u.username, u.tipo_documento, u.documento,
+                u.telefono, u.municipio, u.jornada, u.estado_academico, u.estado_cuenta,
+                u.fecha_vencimiento_acceso::text AS fecha_vencimiento_acceso,
+                r.nombre AS rol, p.nombre AS programa, p.tipo AS programa_tipo
+         FROM usuarios u
+         JOIN roles r ON r.id = u.rol_id
+         LEFT JOIN programas p ON p.id = u.programa_id
+         WHERE u.id = $1`,
+        [id]
+    );
+    if (!pr.rowCount) throw httpError(404, 'Persona no encontrada');
+
+    const [mat, txRes] = await Promise.all([
+        estadoMatricula(id),
+        db.query(
+            `SELECT t.id, t.referencia_pago, t.monto, t.moneda, t.tipo, t.medio, t.estado, t.nota,
+                    t.created_at, t.updated_at,
+                    COALESCE(t.datos_epayco->>'x_ref_payco', t.ref_epayco) AS ref_epayco,
+                    t.datos_epayco->>'x_bank_name' AS banco,
+                    t.datos_epayco->>'x_franchise' AS franquicia,
+                    u.nombre_completo AS registrado_por,
+                    cert.codigo_verificacion AS certificado_codigo,
+                    (SELECT string_agg(cm.concepto, ', ' ORDER BY cm.fecha_limite_pago, cm.id)
+                     FROM abonos_matricula a
+                     JOIN cartera_matriculas cm ON cm.id = a.cartera_id
+                     WHERE a.transaccion_id = t.id) AS aplicado_a
+             FROM transacciones t
+             LEFT JOIN usuarios u ON u.id = t.registrado_por
+             LEFT JOIN certificados cert ON cert.transaccion_id = t.id
+             WHERE t.usuario_id = $1
+             ORDER BY t.created_at DESC, t.id DESC`,
+            [id]
+        )
+    ]);
+
+    const pagos = txRes.rows.map((p) => ({ ...p, monto: Number(p.monto) }));
+    const aprobados = pagos.filter((p) => p.estado === 'ACCEPTED');
+    const sumar = (xs) => xs.reduce((s, p) => s + p.monto, 0);
+    const totalMatriculas = sumar(aprobados.filter((p) => p.tipo === 'MATRICULA'));
+    const certsAprobados = aprobados.filter((p) => p.tipo === 'CERTIFICADO');
+    const totalCertificados = sumar(certsAprobados);
+
+    res.json({
+        success: true,
+        persona: pr.rows[0],
+        resumen: {
+            totalPagado: totalMatriculas + totalCertificados,
+            totalMatriculas,
+            totalCertificados,
+            cantidadCertificados: certsAprobados.length,
+            cantidadAprobados: aprobados.length,
+            cantidadAnulados: pagos.filter((p) => p.estado === 'ANULADO').length,
+            ultimoPago: aprobados[0] ? { fecha: aprobados[0].created_at, monto: aprobados[0].monto, tipo: aprobados[0].tipo } : null
+        },
+        cobros: mat.cobros,
+        saldoTotal: mat.saldoTotal,
+        saldoExigible: mat.saldoExigible,
+        proximo: mat.proximo,
+        pagos
+    });
 });
 
 // Secretaria / Admin: registrar un pago recibido en secretaría (efectivo, transferencia...). Se reparte entre módulos.

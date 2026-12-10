@@ -5,6 +5,9 @@
 *.env
 _env
 claves-temporales*.txt
+backend/audit_ui.js
+backend/_audit-ui/
+backend/reset-clave.js
 
 node_modules/
 npm-debug.log*
@@ -19,3 +22,11 @@ Thumbs.db
 
 # graphify
 graphify-out/
+
+# Documentos solo locales
+PLANILLA.xls
+reports/
+research_notes/
+SECURITY_RULES.md
+MIGRATION_REPORT.md
+CLAUDE_CONTEXT.md
