@@ -20,7 +20,6 @@ if (urlPublica && !/^https?:\/\/[^\s/]+/.test(urlPublica)) {
     urlPublica = '';
 }
 const PUBLIC_URL = (urlPublica || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
-const PRECIO_CERTIFICADO = 25000;
 // Nombre oficial del programa: solo los técnicos laborales con resolución llevan "Técnico Laboral en"
 const nombrePrograma = (nombre, tipo) => (tipo === 'CURSO' ? nombre : `Técnico Laboral en ${nombre}`);
 // Matrícula por módulos: 1 módulo = 1 mes. Se puede pagar completo o de a cuotas (mínimo una cuota por pago).
@@ -30,11 +29,8 @@ const LICENCIA = 'Resolución 002844';
 // Datos del RUT de CEPDECO
 const RAZON_SOCIAL = 'Corporación Educativa para el Desarrollo de Colombia LTDA';
 const NIT = '901.564.263-9';
-// Firma del certificado. PENDIENTE: autorización de CEPDECO para usar el nombre.
-// Para quitarla del PDF: const FIRMA_CERTIFICADO = null;
-const FIRMA_CERTIFICADO = { nombre: 'Edenia Ayola Ortega', cargo: 'Directora General' };
-// Admin puede marcar pagos como aprobados a mano (pruebas / pago en secretaría). Se apaga con PAGO_MANUAL=off
-const PAGO_MANUAL = process.env.PAGO_MANUAL !== 'off';
+// Firma del certificado: null usa firma institucional genérica hasta contar con autorización formal del nombre propio.
+const FIRMA_CERTIFICADO = null;
 // Aviso "Versión de demostración" en el portal. Se apaga con MODO_DEMO=off (cuando sea oficial)
 const MODO_DEMO = process.env.MODO_DEMO !== 'off';
 
@@ -610,8 +606,8 @@ app.post('/api/docente/plantilla/:id', auth, rol('Docente', 'Administrador'), su
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ success: false, message: 'Selecciona un archivo de Excel (.xlsx / .xls) o CSV' });
     const wb = await excel.leer(req.body, true);
     const est = await estudiantesDeAsignatura(a.id);
-    const { notas, asistencias, errores, formato } = excel.leerNotas(wb, a.id, est);
-    res.json({ success: true, notas, asistencias, errores, formato });
+    const { notas, asistencias, errores, formato, escala } = excel.leerNotas(wb, a.id, est);
+    res.json({ success: true, notas, asistencias, errores, formato, escala });
 });
 
 // ---------- Administrador ----------
@@ -640,8 +636,7 @@ app.get('/api/admin/resumen', auth, rol('Administrador'), async (req, res) => {
         usuarios: usuarios.rows,
         asignaturas: asignaturas.rows,
         programas: programas.rows,
-        periodoActual: periodoActual(),
-        pagoManual: PAGO_MANUAL
+        periodoActual: periodoActual()
     });
 });
 
@@ -1148,23 +1143,6 @@ app.post('/api/admin/matriculas', auth, rol('Administrador'), async (req, res) =
     res.status(201).json({ success: true, message: message.trim() });
 });
 
-// Pago manual: crea un pago ACCEPTED para el estudiante, marcado como MANUAL-<admin>
-app.post('/api/admin/pagos/manual', auth, rol('Administrador'), async (req, res) => {
-    if (!PAGO_MANUAL) return res.status(403).json({ success: false, message: 'El pago manual está desactivado' });
-    const estudianteId = parseInt((req.body || {}).estudiante_id, 10);
-    const est = await db.query(
-        `SELECT u.id FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1 AND r.nombre = 'Estudiante'`,
-        [Number.isInteger(estudianteId) ? estudianteId : 0]
-    );
-    if (!est.rows.length) return res.status(400).json({ success: false, message: 'Estudiante inválido' });
-    await db.query(
-        `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado, ref_epayco)
-         VALUES ($1, $2, $3, 'COP', 'ACCEPTED', $4)`,
-        [nuevaReferencia(estudianteId), estudianteId, PRECIO_CERTIFICADO, `MANUAL-${req.user.username}`]
-    );
-    res.status(201).json({ success: true, message: 'Pago marcado como aprobado: el estudiante ya puede generar un certificado' });
-});
-
 // ---------- Gerencia: cartera de matrículas y vigencia de cuentas ----------
 // El Gerente solo consulta y controla la vigencia; los abonos los registran Secretaria y Administrador.
 
@@ -1363,21 +1341,22 @@ app.get('/api/gerente/personas/:id/pagos', auth, rol('Gerente', 'Administrador',
     const pagos = txRes.rows.map((p) => ({ ...p, monto: Number(p.monto) }));
     const aprobados = pagos.filter((p) => p.estado === 'ACCEPTED');
     const sumar = (xs) => xs.reduce((s, p) => s + p.monto, 0);
-    const totalMatriculas = sumar(aprobados.filter((p) => p.tipo === 'MATRICULA'));
+    const matAprobados = aprobados.filter((p) => p.tipo === 'MATRICULA');
+    const totalMatriculas = sumar(matAprobados);
     const certsAprobados = aprobados.filter((p) => p.tipo === 'CERTIFICADO');
-    const totalCertificados = sumar(certsAprobados);
+    const totalCertificadosHistorico = sumar(certsAprobados);
 
     res.json({
         success: true,
         persona: pr.rows[0],
         resumen: {
-            totalPagado: totalMatriculas + totalCertificados,
+            totalPagado: totalMatriculas,
             totalMatriculas,
-            totalCertificados,
-            cantidadCertificados: certsAprobados.length,
-            cantidadAprobados: aprobados.length,
+            totalCertificadosHistorico,
+            cantidadCertificadosHistorico: certsAprobados.length,
+            cantidadAprobados: matAprobados.length,
             cantidadAnulados: pagos.filter((p) => p.estado === 'ANULADO').length,
-            ultimoPago: aprobados[0] ? { fecha: aprobados[0].created_at, monto: aprobados[0].monto, tipo: aprobados[0].tipo } : null
+            ultimoPago: matAprobados[0] ? { fecha: matAprobados[0].created_at, monto: matAprobados[0].monto, tipo: matAprobados[0].tipo } : null
         },
         cobros: mat.cobros,
         saldoTotal: mat.saldoTotal,
@@ -1651,8 +1630,6 @@ app.get('/api/pagos/estado', auth, async (req, res) => {
     const transacciones = t.rows.map((r) => ({ ...r, monto: num(r.monto) }));
     res.json({
         success: true,
-        precio: PRECIO_CERTIFICADO,
-        pagoDisponible: transacciones.some((x) => x.estado === 'ACCEPTED' && x.tipo === 'CERTIFICADO' && !x.usado),
         transacciones
     });
 });
@@ -1897,8 +1874,8 @@ app.get('/api/certificados/:codigo/pdf', auth, async (req, res) => {
     doc.fontSize(16).fillColor('#2d3748').text(cert.tipo_certificado.toUpperCase(), { align: 'center' });
     doc.moveDown(1.5);
     doc.fontSize(11).fillColor('#2d3748').text(
-        `La Corporación certifica que ${cert.nombre_completo} (usuario ${cert.username}) tiene registro ` +
-        `en el sistema académico y se encuentra a paz y salvo por concepto del trámite de expedición de este certificado, ` +
+        `La Corporación certifica que ${cert.nombre_completo} (usuario ${cert.username}) ha culminado satisfactoriamente ` +
+        `el plan de estudios del curso completo y se encuentra a paz y salvo por concepto de matrícula, ` +
         `con el siguiente registro de calificaciones:`,
         { align: 'justify' }
     );
@@ -1929,11 +1906,14 @@ app.get('/api/certificados/:codigo/pdf', auth, async (req, res) => {
         .text(`Nota mínima aprobatoria: ${NOTA_MINIMA.toFixed(1)}. El estado se define al tener los 3 cortes.`, x0, doc.y)
         .text(`Fecha de emisión: ${new Date(cert.fecha_emision).toLocaleDateString('es-CO')}`, x0);
 
+    const fy = doc.y + 55;
+    doc.moveTo(206, fy).lineTo(406, fy).strokeColor('#4a5568').stroke();
     if (FIRMA_CERTIFICADO) {
-        const fy = doc.y + 55;
-        doc.moveTo(206, fy).lineTo(406, fy).strokeColor('#4a5568').stroke();
         doc.fontSize(10).fillColor('#2d3748').text(FIRMA_CERTIFICADO.nombre, x0, fy + 6, { width: 492, align: 'center' });
         doc.fontSize(9).fillColor('#4a5568').text(FIRMA_CERTIFICADO.cargo, x0, doc.y, { width: 492, align: 'center' });
+    } else {
+        doc.fontSize(10).fillColor('#2d3748').text('Dirección General', x0, fy + 6, { width: 492, align: 'center' });
+        doc.fontSize(9).fillColor('#4a5568').text('CEPDECO', x0, doc.y, { width: 492, align: 'center' });
     }
 
     const qrY = Math.max(doc.y + 30, 540);

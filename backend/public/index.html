@@ -1430,20 +1430,6 @@
                 </div>
             </div>
 
-            <!-- Administración: pagos manuales -->
-            <div id="sec-adm-pagos" class="section-view">
-                <h2>Pagos manuales</h2>
-                <p class="section-subtitle" id="adm-pago-off" style="display:none">El pago manual está desactivado en este servidor (PAGO_MANUAL=off).</p>
-                <div id="adm-pago" style="display:none">
-                    <p class="section-subtitle">Marca como aprobado el pago de un certificado ($25.000) sin pasar por ePayco, por ejemplo si pagó en la secretaría. Queda registrado como MANUAL-&lt;tu usuario&gt;.</p>
-                    <div class="form-row">
-                        <label class="campo"><span>Buscar estudiante</span><input id="pm-buscar" type="search" placeholder="Nombre, cédula o usuario" autocomplete="off" oninput="filtrarEstudiantes('pm-buscar', 'pm-est')"></label>
-                        <label class="campo campo-ancho"><span>Estudiante</span><select id="pm-est"></select></label>
-                        <button type="button" class="btn btn-secondary" onclick="pagoManual(this)">Marcar pagado</button>
-                    </div>
-                </div>
-            </div>
-
             <!-- Gerencia: inteligencia institucional y control de pagos (solo consulta) -->
             <div id="sec-ger-cartera" class="section-view">
                 <h2>Inteligencia institucional y cartera</h2>
@@ -1755,7 +1741,7 @@ const MENU = {
         { key: 'inicio', label: 'Inicio' },
         DATOS_PERSONALES,
         { grupo: 'Gestión académica', icono: 'academica', items: [['docente', 'Registrar notas'], ['adm-matriculas', 'Matrículas'], ['adm-cursos', 'Cursos y asignaturas']] },
-        { grupo: 'Administración', icono: 'admin', items: [['adm-usuarios', 'Usuarios'], ['adm-pagos', 'Pagos manuales'], ['abonos', 'Pagos de matrícula']] },
+        { grupo: 'Administración', icono: 'admin', items: [['adm-usuarios', 'Usuarios'], ['abonos', 'Pagos de matrícula']] },
         { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-pagos', 'Historial de pagos'], ['ger-cuentas', 'Vigencia de cuentas']] }
     ],
     Gerente: [
@@ -1875,7 +1861,7 @@ function entrar() {
 const LOADERS = {
     inicio: cargarInicio, datos: cargarDatos, notas: cargarNotas, historia: cargarHistoria, programa: cargarPrograma,
     docente: cargarDocente, certificados: cargarCertificados, pagos: cargarPagos, recibos: cargarPagos,
-    'adm-usuarios': cargarAdmin, 'adm-cursos': cargarAdmin, 'adm-matriculas': cargarAdmin, 'adm-pagos': cargarAdmin,
+    'adm-usuarios': cargarAdmin, 'adm-cursos': cargarAdmin, 'adm-matriculas': cargarAdmin,
     'ger-cartera': cargarCartera, 'ger-pagos': cargarPagosPersona, 'ger-cuentas': cargarCuentas, abonos: cargarAbonos
 };
 
@@ -2187,8 +2173,9 @@ const cargarPlanilla = (input) => {
             const cambiosN = [...cambiosNotas.values()].filter((v) => !Number.isNaN(v)).length;
             const cambiosA = cambiosAsistencias.size;
             const totalCambios = cambiosN + cambiosA;
-            msg(totalCambios ? `Planilla ${r.formato || ''} leída: ${cambiosN} nota(s) y ${cambiosA} asistencia(s) nuevas o cambiadas. Revísalas y pulsa "Guardar cambios".`
-                : puestas ? 'La planilla no trae notas ni asistencias distintas a las que ya están guardadas.' : 'La planilla no trae notas ni asistencias.', !r.errores.length);
+            const escalaTxt = r.escala ? ` · Escala detectada: ${r.escala}` : '';
+            msg(totalCambios ? `Planilla ${r.formato || ''} leída: ${cambiosN} nota(s) y ${cambiosA} asistencia(s) nuevas o cambiadas${escalaTxt}. Revísalas y pulsa "Guardar cambios".`
+                : puestas ? `La planilla no trae notas ni asistencias distintas a las que ya están guardadas${escalaTxt}.` : 'La planilla no trae notas ni asistencias.', !r.errores.length);
         } catch (e) { msg(e.message, false); }
     });
 };
@@ -2398,7 +2385,7 @@ async function cargarAdmin() {
     ]);
     admData = resumen;
     admMatriculas = mats.matriculas;
-    const { usuarios, programas, periodoActual, pagoManual } = admData;
+    const { usuarios, programas, periodoActual } = admData;
     $('na-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(usuarios.filter((u) => u.rol === 'Docente'), (u) => u.nombre_completo);
     $('na-programa').innerHTML = '<option value="">(general, sin curso)</option>' + opt(programas, nombreCurso);
     $('nu-programa').innerHTML = '<option value="">(sin programa)</option>' + opt(programas, (p) => (p.resolucion ? `${p.nombre} (Res. ${p.resolucion})` : p.nombre));
@@ -2407,9 +2394,6 @@ async function cargarAdmin() {
     if (!$('nm-periodo').value) $('nm-periodo').value = periodoActual;
     $('adm-cursos').innerHTML = programas.map((p) => `<tr><td>${esc(nombreCurso(p))}<span class="sub">${esc(duracionTexto(p))}</span></td><td>${esc(p.resolucion || 'Curso corto')}</td>
         <td class="num">${p.estudiantes}</td><td class="num">${p.asignaturas}</td></tr>`).join('');
-    $('adm-pago').style.display = pagoManual ? 'block' : 'none';
-    $('adm-pago-off').style.display = pagoManual ? 'none' : 'block';
-    filtrarEstudiantes('pm-buscar', 'pm-est');
     const docentes = usuarios.filter((u) => u.rol === 'Docente');
     $('ea-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(docentes, (u) => `${u.nombre_completo} (${u.username})`);
     const periodos = [...new Set(admMatriculas.map((m) => m.periodo))].sort().reverse();
@@ -2808,10 +2792,10 @@ async function mostrarPagosPersona() {
 
         const r = d.resumen;
         const kpi = (t, v, sub) => `<div class="kpi"><small>${t}</small><strong>${v}</strong><span>${sub}</span></div>`;
+        const histCert = r.cantidadCertificadosHistorico > 0 ? ` · ${r.cantidadCertificadosHistorico} cert. histórico` : '';
         $('gp-kpis').innerHTML =
-            kpi('Total pagado (histórico)', COP(r.totalPagado), `${r.cantidadAprobados} pago${r.cantidadAprobados === 1 ? '' : 's'} aprobado${r.cantidadAprobados === 1 ? '' : 's'}`) +
-            kpi('Matrículas pagadas', COP(r.totalMatriculas), d.cobros.length ? `Falta ${COP(d.saldoTotal)} (${COP(d.saldoExigible)} exigible)` : 'Sin módulos registrados') +
-            kpi('Certificados pagados', COP(r.totalCertificados), `${r.cantidadCertificados} trámite${r.cantidadCertificados === 1 ? '' : 's'}`) +
+            kpi('Total pagado en módulos', COP(r.totalMatriculas), `${r.cantidadAprobados} pago${r.cantidadAprobados === 1 ? '' : 's'} aprobado${r.cantidadAprobados === 1 ? '' : 's'}${histCert}`) +
+            kpi('Deuda total restante', COP(d.saldoTotal), d.cobros.length ? (d.saldoTotal <= 0 ? 'Paz y Salvo' : `Exigible hoy: ${COP(d.saldoExigible)}`) : 'Sin módulos registrados') +
             kpi('Último pago aprobado', r.ultimoPago ? COP(r.ultimoPago.monto) : 'Sin pagos', r.ultimoPago ? new Date(r.ultimoPago.fecha).toLocaleDateString('es-CO') : 'Ninguno registrado');
 
         $('gp-cobros').innerHTML = d.cobros.length ? d.cobros.map((c) => {
@@ -3040,17 +3024,6 @@ function confirmar(titulo, html, boton) {
         d.querySelector('button[value="no"]').focus();
     });
 }
-
-const pagoManual = async (btn) => {
-    const u = admData.usuarios.find((x) => String(x.id) === $('pm-est').value);
-    if (!u) return msg('Busca y elige un estudiante', false);
-    const doc = docTexto(u);
-    const ok = await confirmar('Confirmar pago manual',
-        `¿Estás seguro de que deseas marcar como <strong>pagado</strong> el certificado de <strong>${esc(u.nombre_completo)}</strong>,
-         ${doc ? `con documento <strong>${esc(doc)}</strong>` : '<strong>sin documento registrado</strong>'} (usuario ${esc(u.username)})?<br><br>
-         Se registrará un pago aprobado de $25.000 a tu nombre.`, 'Sí, marcar como pagado');
-    if (ok) accionAdmin(btn, '/api/admin/pagos/manual', { estudiante_id: u.id });
-};
 
 // ---- Asignaturas y docentes ----
 let admMatriculas = [];

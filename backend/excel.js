@@ -377,6 +377,7 @@ function leerPlanillaGAF006(ws, info, estudiantesValidos, mapaFilas) {
     const asistencias = [];
     const errores = [];
     const vistos = new Set();
+    let uso0a5 = false, uso10a50 = false;
     const ultima = Math.min(ws.rowCount, filaEnc + MAX_FILAS);
     const semCols = [cols.sem1, cols.sem2, cols.sem3, cols.sem4];
     const corteCols = [cols.n1, cols.n2, cols.n3];
@@ -430,10 +431,15 @@ function leerPlanillaGAF006(ws, info, estudiantesValidos, mapaFilas) {
             const n = nota(v);
             if (n === null) return;
             if (Number.isNaN(n)) errores.push(`Fila ${f} (${quien}): la nota N${idx + 1} debe estar entre 0.0 y 5.0 o entre 10 y 50.`);
-            else notas.push({ matricula_id: id, corte: idx + 1, nota: n });
+            else {
+                const rawNum = Number(texto(v).replace(',', '.'));
+                if (rawNum >= 10) uso10a50 = true; else uso0a5 = true;
+                notas.push({ matricula_id: id, corte: idx + 1, nota: n });
+            }
         });
     }
-    return { notas, asistencias, errores, formato: 'GA-F006' };
+    const escala = uso10a50 && uso0a5 ? 'mixta (0.0–5.0 y 10–50)' : uso10a50 ? '10–50 (convertida a 0.0–5.0)' : uso0a5 ? '0.0–5.0' : null;
+    return { notas, asistencias, errores, formato: 'GA-F006', escala };
 }
 
 // Devuelve { notas, asistencias, errores, formato }; acepta tanto Planilla GA-F006 como la hoja legacy "Notas"
