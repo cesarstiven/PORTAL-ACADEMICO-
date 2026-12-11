@@ -1167,13 +1167,14 @@
             <!-- Certificados -->
             <div id="sec-certificados" class="section-view">
                 <h2>Certificados</h2>
-                <p class="section-subtitle">Certificados en PDF con código QR de verificación pública. Requiere un pago aprobado por certificado.</p>
-                <div class="accion-destacada">
+                <p class="section-subtitle">El certificado es <strong>gratuito</strong> y se habilita únicamente al culminar y aprobar el curso completo (todas las asignaturas de tu programa) y estar a Paz y Salvo con tus módulos.</p>
+                <div class="kpis" id="cert-kpis" aria-live="polite"></div>
+                <div class="accion-destacada" style="margin-top:20px">
                     <div>
-                        <h3>Certificado de Estudios y Paz y Salvo</h3>
-                        <p class="texto-sec">Incluye un código QR para que cualquier persona compruebe que lo expidió CEPDECO.</p>
+                        <h3>Certificado de Culminación de Estudios y Paz y Salvo</h3>
+                        <p class="texto-sec" id="cert-estado">Verificando requisitos del curso completo…</p>
                     </div>
-                    <button class="btn btn-primary" onclick="generarCertificado(this)">Generar certificado PDF</button>
+                    <button id="btn-cert" class="btn btn-primary" onclick="generarCertificado(this)" disabled>Generar certificado PDF</button>
                 </div>
                 <div class="table-wrap">
                     <table class="data-table">
@@ -1186,37 +1187,37 @@
             <!-- Pagos en línea -->
             <div id="sec-pagos" class="section-view">
                 <h2>Pagos en línea</h2>
-                <p class="section-subtitle">Paga tus módulos y certificados desde casa con ePayco (PSE, tarjeta, Nequi y más). Entorno de pruebas (Sandbox): no se transfiere dinero real.</p>
+                <p class="section-subtitle">Aquí solo se pagan los <strong>módulos de tu curso</strong> (el certificado final es gratuito al terminar el curso completo). Consulta tu deuda total, cuánto has aportado y paga desde casa con ePayco. Entorno de pruebas (Sandbox): no se transfiere dinero real.</p>
                 <section class="bloque" style="border-top:0;padding-top:0">
-                    <h3>Mis módulos</h3>
+                    <h3>Estado de cuenta de mis módulos</h3>
                     <p class="texto-sec" id="mat-resumen">Cargando…</p>
+                    <div class="kpis" id="mat-kpis" aria-live="polite"></div>
+                    <h4 style="margin-top:20px;font-size:1rem;color:var(--tinta-2)">Opciones para abonar en línea</h4>
                     <div class="kpis" id="mat-opciones"></div>
                     <div class="table-wrap">
                         <table class="data-table">
-                            <thead><tr><th>Módulo</th><th class="num">Valor</th><th class="num">Falta</th><th>Fecha límite</th><th>Estado</th></tr></thead>
+                            <thead><tr><th>Módulo</th><th class="num">Valor</th><th class="num">Aportado</th><th class="num">Falta</th><th>Fecha límite</th><th>Estado</th></tr></thead>
                             <tbody id="mat-cobros"></tbody>
                         </table>
                     </div>
                 </section>
-                <h3 style="margin-top:8px">Certificados</h3>
-                <div class="accion-destacada">
-                    <div>
-                        <h3>Certificado de Estudios y Paz y Salvo</h3>
-                        <p class="texto-sec" id="pago-estado">Valor: $25.000 COP</p>
-                    </div>
-                    <button id="btn-pay" class="btn btn-primary" onclick="pagar(this)">Pagar con ePayco / PSE</button>
-                </div>
-                <p class="texto-sec" style="margin-top:16px">Tus pagos anteriores están en <a href="#" onclick="irA('recibos'); return false">Mis recibos de pago</a>.
-                    Condiciones de pago y reembolso: <a href="/legal/pagos.html" target="_blank" rel="noopener">Pagos y reembolsos</a>.</p>
+                <p class="texto-sec" style="margin-top:16px">El certificado final no tiene costo: al aprobar el curso completo y quedar a Paz y Salvo puedes descargarlo en <a href="#" onclick="irA('certificados'); return false">Certificados</a>.
+                    Revisa tus aportes en <a href="#" onclick="irA('recibos'); return false">Mis recibos de pago</a> · <a href="/legal/pagos.html" target="_blank" rel="noopener">Pagos y reembolsos</a>.</p>
             </div>
 
             <!-- Mis recibos de pago -->
             <div id="sec-recibos" class="section-view">
                 <h2>Mis recibos de pago</h2>
-                <p class="section-subtitle">Cada pago aprobado genera su recibo automáticamente. Los pagos de certificado sirven para generar un certificado.</p>
+                <p class="section-subtitle">Historial completo de tus aportes en línea y en Secretaría. Cada pago aprobado genera su recibo PDF automáticamente.</p>
+                <div class="kpis" id="rec-kpis" aria-live="polite"></div>
+                <div class="filtros-ger" style="margin-top:16px">
+                    <label class="campo campo-corto"><span>Concepto</span><select id="rec-tipo" onchange="renderRecibos()"><option value="">Todos</option><option value="MATRICULA">Módulos</option><option value="CERTIFICADO">Certificado</option></select></label>
+                    <label class="campo campo-corto"><span>Estado</span><select id="rec-estado" onchange="renderRecibos()"><option value="">Todos</option><option value="ACCEPTED">Aprobado</option><option value="PENDING">Pendiente</option><option value="REJECTED">Rechazado</option><option value="ANULADO">Anulado</option></select></label>
+                    <p id="rec-conteo" class="texto-sec" aria-live="polite" style="flex:1;align-self:center"></p>
+                </div>
                 <div class="table-wrap">
                     <table class="data-table">
-                        <thead><tr><th>Concepto</th><th>Referencia</th><th class="num">Monto</th><th>Estado</th><th>Fecha</th><th><span class="sr-only">Recibo</span></th></tr></thead>
+                        <thead><tr><th>Fecha</th><th>Concepto y detalle</th><th>Medio / referencia</th><th class="num">Monto</th><th>Estado</th><th><span class="sr-only">Recibo</span></th></tr></thead>
                         <tbody id="pay-body"></tbody>
                     </table>
                 </div>
@@ -2194,12 +2195,24 @@ const cargarPlanilla = (input) => {
 
 // ---- Certificados ----
 async function cargarCertificados() {
-    const { certificados } = await api('/api/certificados/mios');
+    const { certificados, elegibilidad: el } = await api('/api/certificados/mios');
+    const kpi = (t, v, sub) => `<div class="kpi"><small>${t}</small><strong>${v}</strong><span>${sub}</span></div>`;
+    if (el) {
+        const av = pct(el.aprobadas, el.totalMalla);
+        $('cert-kpis').innerHTML =
+            kpi('Avance del curso completo', `${el.aprobadas} / ${el.totalMalla}`, el.cursoCompleto ? 'Todas las asignaturas aprobadas' : `${av} % aprobado`) +
+            kpi('Estado de módulos', el.pazYSalvo ? 'Paz y Salvo' : COP(el.saldoTotal), el.pazYSalvo ? 'Sin deuda pendiente' : 'Falta por pagar') +
+            kpi('Costo del certificado', 'Gratuito', 'Incluido al finalizar el curso');
+        $('cert-estado').textContent = el.elegible
+            ? 'Cumples todos los requisitos del curso completo. Ya puedes generar tu certificado PDF con código QR.'
+            : el.motivo;
+        $('btn-cert').disabled = !el.elegible;
+    }
     $('cert-body').innerHTML = certificados.length
         ? certificados.map((c) => `<tr><td>${esc(c.codigo_verificacion)}</td><td>${esc(c.tipo_certificado)}</td>
             <td>${new Date(c.fecha_emision).toLocaleDateString('es-CO')}</td>
             <td><button class="btn btn-secondary btn-sm" onclick="verPdf('${esc(c.codigo_verificacion)}')">Ver PDF</button></td></tr>`).join('')
-        : vacio(4, 'Aún no has generado certificados. Primero paga el certificado en Pagos en línea.');
+        : vacio(4, 'Aún no has generado certificados. Se habilita automáticamente al culminar el curso completo.');
 }
 
 const generarCertificado = (btn) => conCarga(btn, async () => {
@@ -2222,29 +2235,72 @@ async function verPdf(codigo) {
 
 // ---- Pagos ----
 const ESTADOS = { ACCEPTED: ['Aprobado', 'status-paid'], PENDING: ['Pendiente', 'status-pending'], REJECTED: ['Rechazado', 'status-failed'], ANULADO: ['Anulado', 'status-none'] };
+let recTransacciones = [];
 
-async function cargarPagos() {
-    const [{ transacciones, precio, pagoDisponible }, m] = await Promise.all([api('/api/pagos/estado'), api('/api/matricula')]);
-    $('pago-estado').innerHTML = `Valor: $${Number(precio).toLocaleString('es-CO')} COP` +
-        (pagoDisponible ? ' · <strong>Ya tienes un pago aprobado sin usar: puedes generar tu certificado.</strong>' : '');
-    $('pay-body').innerHTML = transacciones.length
-        ? transacciones.map((t) => {
+function renderRecibos() {
+    const tipo = $('rec-tipo').value;
+    const estado = $('rec-estado').value;
+    const lista = recTransacciones.filter((t) => (!tipo || t.tipo === tipo) && (!estado || t.estado === estado));
+    $('rec-conteo').textContent = recTransacciones.length ? `${lista.length} de ${recTransacciones.length} pago${recTransacciones.length === 1 ? '' : 's'}` : '';
+    $('pay-body').innerHTML = lista.length
+        ? lista.map((t) => {
             const [txt, cls] = ESTADOS[t.estado] || [t.estado, 'status-pending'];
-            return `<tr><td>${t.tipo === 'MATRICULA' ? 'Módulos' : 'Certificado'}</td><td>${esc(t.referencia_pago)}</td><td class="num">$${Number(t.monto).toLocaleString('es-CO')} COP</td>
-                <td><span class="badge-status ${cls}">${txt}${t.usado ? ' · usado' : ''}</span></td>
+            const esManual = t.medio === 'ePayco' && String(t.ref_epayco || '').startsWith('MANUAL-');
+            const concepto = t.tipo === 'MATRICULA' ? 'Módulos de matrícula' : 'Certificado';
+            const detalle = t.tipo === 'MATRICULA'
+                ? (t.aplicado_a ? esc(t.aplicado_a) : 'Abono a matrícula')
+                : (t.certificado_codigo ? `Certificado ${esc(t.certificado_codigo)}` : (t.estado === 'ACCEPTED' ? 'Disponible para generar' : 'Trámite de certificado'));
+            const medioTxt = esManual ? 'Pago manual (Secretaría)' : esc(t.medio || 'ePayco');
+            const refTxt = t.ref_epayco ? `Ref. ${esc(t.ref_epayco)}` : esc(t.referencia_pago);
+            const notaTxt = t.nota ? ` · ${esc(t.nota)}` : '';
+            return `<tr>
                 <td>${new Date(t.created_at).toLocaleString('es-CO')}</td>
+                <td><strong>${concepto}</strong><span class="celda-sec">${detalle}</span></td>
+                <td>${medioTxt}<span class="celda-sec">${refTxt}${notaTxt}</span></td>
+                <td class="num"><strong>${COP(t.monto)}</strong></td>
+                <td><span class="badge-status ${cls}">${txt}${t.usado ? ' · usado' : ''}</span></td>
                 <td>${['ACCEPTED', 'ANULADO'].includes(t.estado) ? `<button type="button" class="btn btn-secondary btn-sm" onclick="verRecibo(${t.id})">Recibo PDF</button>` : ''}</td></tr>`;
         }).join('')
-        : vacio(6, 'Sin pagos todavía.');
-    // Módulos: lo que debe y las 3 formas de pagar (los valores los calcula el servidor)
+        : vacio(6, recTransacciones.length ? 'Ningún pago coincide con los filtros.' : 'Sin pagos todavía.');
+}
+
+async function cargarPagos() {
+    const [{ transacciones }, m] = await Promise.all([api('/api/pagos/estado'), api('/api/matricula')]);
+    recTransacciones = transacciones;
+
+    // Resumen histórico en "Mis recibos de pago"
+    const aprobados = transacciones.filter((t) => t.estado === 'ACCEPTED');
+    const sumTipo = (tipo) => aprobados.filter((t) => t.tipo === tipo).reduce((s, t) => s + Number(t.monto || 0), 0);
+    const totalMat = sumTipo('MATRICULA');
+    const kpi = (t, v, sub) => `<div class="kpi"><small>${t}</small><strong>${v}</strong><span>${sub}</span></div>`;
+    $('rec-kpis').innerHTML =
+        kpi('Total aportado en módulos', COP(totalMat), `${aprobados.filter((t) => t.tipo === 'MATRICULA').length} pago${aprobados.filter((t) => t.tipo === 'MATRICULA').length === 1 ? '' : 's'} aprobado${aprobados.filter((t) => t.tipo === 'MATRICULA').length === 1 ? '' : 's'}`) +
+        kpi('Deuda total restante', COP(m.saldoTotal), m.cobros.length ? (m.saldoTotal <= 0 ? 'Paz y Salvo' : `Exigible hoy: ${COP(m.saldoExigible)}`) : 'Sin módulos registrados') +
+        kpi('Certificado final', 'Gratuito', 'Se genera al terminar el curso completo');
+    renderRecibos();
+
+    // Estado de cuenta de módulos: total del curso, aportado, deuda total y avance
+    const valorTotal = m.cobros.reduce((s, c) => s + Number(c.valor_total || 0), 0);
+    const aportadoTotal = Math.max(0, valorTotal - Number(m.saldoTotal || 0));
+    const avance = pct(aportadoTotal, valorTotal);
+    const pagadosCount = m.cobros.filter((c) => c.saldo <= 0).length;
+
+    $('mat-kpis').innerHTML = !m.cobros.length
+        ? kpi('Estado de matrícula', 'Sin módulos', 'Aún no tienes cobros registrados en Secretaría')
+        : kpi('Valor total del curso', COP(valorTotal), `${m.cobros.length} módulo${m.cobros.length === 1 ? '' : 's'} registrado${m.cobros.length === 1 ? '' : 's'}`) +
+          kpi('Total aportado', COP(aportadoTotal), `${avance} % pagado<div class="progreso" role="img" aria-label="${avance} % pagado" style="width:100%"><i style="width:${avance}%"></i></div>`) +
+          kpi('Deuda total (falta por pagar)', COP(m.saldoTotal), m.saldoTotal <= 0 ? 'Paz y Salvo' : `Exigible hoy: ${COP(m.saldoExigible)}`) +
+          kpi('Módulos pagados', `${pagadosCount} / ${m.cobros.length}`, m.proximo ? `Próximo: ${fechaCorta(m.proximo.fecha_limite_pago)}` : 'Todos al día');
+
     $('mat-cobros').innerHTML = m.cobros.length ? m.cobros.map((c) => {
         const est = estadoCobro(c);
-        return `<tr><td>${esc(c.concepto)}</td><td class="num">${COP(c.valor_total)}</td><td class="num">${COP(c.saldo)}</td>
+        const aportado = Math.max(0, Number(c.valor_total) - Number(c.saldo));
+        return `<tr><td>${esc(c.concepto)}</td><td class="num">${COP(c.valor_total)}</td><td class="num">${COP(aportado)}</td><td class="num"><strong>${COP(c.saldo)}</strong></td>
             <td>${fechaCorta(c.fecha_limite_pago)}</td>
             <td>${est ? `<span class="est-pago est-${est}">${est === 'PAZ_Y_SALVO' ? 'Pagado' : ESTADOS_PAGO[est]}</span>` : '<span class="celda-sec">Próximo</span>'}</td></tr>`;
-    }).join('') : vacio(5, 'Todavía no tienes módulos registrados. Pregunta en Secretaría.');
-    $('mat-resumen').textContent = !m.cobros.length ? '' : m.saldoTotal <= 0 ? 'Estás al día con todos tus módulos.'
-        : `Te falta ${COP(m.saldoExigible)} de los módulos ya iniciados (${COP(m.saldoTotal)} en total). Cada módulo vale ${COP(m.precioModulo)} y puedes pagarlo de a ${COP(m.cuotaMinima)} por semana.`;
+    }).join('') : vacio(6, 'Todavía no tienes módulos registrados. Pregunta en Secretaría.');
+    $('mat-resumen').textContent = !m.cobros.length ? '' : m.saldoTotal <= 0 ? 'Estás a Paz y Salvo con todos tus módulos.'
+        : `Has aportado ${COP(aportadoTotal)} de ${COP(valorTotal)} (${avance} %). Te falta ${COP(m.saldoTotal)} en total (${COP(m.saldoExigible)} de módulos ya iniciados).`;
     const o = m.opciones;
     const boton = (op, titulo, valor, sub) => `<div class="kpi"><small>${titulo}</small><strong>${COP(valor)}</strong><span>${sub}</span>
         <button type="button" class="btn btn-primary btn-sm" style="margin-top:10px" onclick="pagar(this, 'matricula', '${op}')">Pagar ${COP(valor)}</button></div>`;

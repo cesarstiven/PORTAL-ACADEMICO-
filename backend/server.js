@@ -1634,9 +1634,18 @@ async function aplicarPago({ referencia, estado, refEpayco, monto, usuarioId, da
 
 app.get('/api/pagos/estado', auth, async (req, res) => {
     const t = await db.query(
-        `SELECT t.id, t.referencia_pago, t.monto, t.estado, t.created_at, t.tipo, t.medio,
-                EXISTS (SELECT 1 FROM certificados c WHERE c.transaccion_id = t.id) AS usado
-         FROM transacciones t WHERE t.usuario_id = $1 ORDER BY t.id DESC LIMIT 20`,
+        `SELECT t.id, t.referencia_pago, t.monto, t.estado, t.created_at, t.tipo, t.medio, t.nota,
+                COALESCE(t.datos_epayco->>'x_ref_payco', t.ref_epayco) AS ref_epayco,
+                u.nombre_completo AS registrado_por,
+                cert.codigo_verificacion AS certificado_codigo,
+                (cert.id IS NOT NULL) AS usado,
+                (SELECT string_agg(cm.concepto, ', ' ORDER BY cm.fecha_limite_pago, cm.id)
+                 FROM abonos_matricula a JOIN cartera_matriculas cm ON cm.id = a.cartera_id
+                 WHERE a.transaccion_id = t.id) AS aplicado_a
+         FROM transacciones t
+         LEFT JOIN usuarios u ON u.id = t.registrado_por
+         LEFT JOIN certificados cert ON cert.transaccion_id = t.id
+         WHERE t.usuario_id = $1 ORDER BY t.created_at DESC, t.id DESC LIMIT 100`,
         [req.user.id]
     );
     const transacciones = t.rows.map((r) => ({ ...r, monto: num(r.monto) }));
@@ -1650,16 +1659,16 @@ app.get('/api/pagos/estado', auth, async (req, res) => {
 
 app.post('/api/pagos/iniciar', auth, rol('Estudiante'), async (req, res) => {
     const b = req.body || {};
-    let monto = PRECIO_CERTIFICADO, tipo = 'CERTIFICADO', descripcion = 'Certificado de Estudios CEPDECO';
-    if (b.concepto === 'matricula') {
-        const m = await estadoMatricula(req.user.id);
-        if (!m.opciones) throw httpError(400, 'No tienes módulos pendientes por pagar');
-        const opcion = String(b.opcion || '');
-        if (!['cuota', 'modulo', 'total'].includes(opcion)) throw httpError(400, 'Elige cómo quieres pagar');
-        monto = m.opciones[opcion];
-        tipo = 'MATRICULA';
-        descripcion = opcion === 'cuota' ? 'Cuota de matrícula CEPDECO' : opcion === 'modulo' ? `Pago ${m.proximo.concepto}` : 'Pago total de módulos CEPDECO';
+    if (b.concepto && b.concepto !== 'matricula') {
+        throw httpError(400, 'El certificado no tiene costo: se genera gratis al finalizar el curso completo. Aquí solo se pagan módulos de matrícula.');
     }
+    const m = await estadoMatricula(req.user.id);
+    if (!m.opciones) throw httpError(400, 'No tienes módulos pendientes por pagar');
+    const opcion = String(b.opcion || '');
+    if (!['cuota', 'modulo', 'total'].includes(opcion)) throw httpError(400, 'Elige cómo quieres pagar');
+    const monto = m.opciones[opcion];
+    const tipo = 'MATRICULA';
+    const descripcion = opcion === 'cuota' ? 'Cuota de matrícula CEPDECO' : opcion === 'modulo' ? `Pago ${m.proximo.concepto}` : 'Pago total de módulos CEPDECO';
     const referencia = nuevaReferencia(req.user.id);
     await db.query(
         `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado, tipo, medio) VALUES ($1, $2, $3, 'COP', 'PENDING', $4, 'ePayco')`,
@@ -1753,41 +1762,98 @@ app.post('/api/pagos/webhook', async (req, res) => {
 });
 
 // ---------- Certificados ----------
+// El certificado es GRATUITO y solo se genera al culminar el curso completo (todas las asignaturas del programa aprobadas y paz y salvo en módulos).
+async function elegibilidadCertificado(usuarioId) {
+    const [uRes, mat] = await Promise.all([
+        db.query(
+            `SELECT u.programa_id, u.estado_academico, p.nombre AS programa, p.tipo AS programa_tipo
+             FROM usuarios u LEFT JOIN programas p ON p.id = u.programa_id WHERE u.id = $1`,
+            [usuarioId]
+        ),
+        estadoMatricula(usuarioId)
+    ]);
+    const u = uRes.rows[0];
+    if (!u || !u.programa_id) {
+        return {
+            elegible: false,
+            motivo: 'No tienes un programa o curso asignado.',
+            programa: null,
+            aprobadas: 0,
+            totalMalla: 0,
+            saldoTotal: mat.saldoTotal,
+            pazYSalvo: mat.saldoTotal <= 0
+        };
+    }
+
+    const [mallaRes, notasRes] = await Promise.all([
+        db.query(`SELECT asignatura_id FROM programa_asignaturas WHERE programa_id = $1`, [u.programa_id]),
+        db.query(
+            `SELECT m.asignatura_id, m.id AS matricula_id,
+                    MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
+                    MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
+                    MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
+             FROM matriculas m LEFT JOIN calificaciones c ON c.matricula_id = m.id
+             WHERE m.estudiante_id = $1 GROUP BY m.asignatura_id, m.id`,
+            [usuarioId]
+        )
+    ]);
+
+    const mallaIds = new Set(mallaRes.rows.map((r) => r.asignatura_id));
+    const aprobadasIds = new Set();
+    notasRes.rows.forEach((row) => {
+        if (mallaIds.has(row.asignatura_id) && resumenNotas(row.c1, row.c2, row.c3).estado === 'Aprobado') {
+            aprobadasIds.add(row.asignatura_id);
+        }
+    });
+
+    const totalMalla = mallaIds.size;
+    const aprobadas = u.estado_academico === 'GRADUADO' ? totalMalla : aprobadasIds.size;
+    const cursoCompleto = totalMalla > 0 && (u.estado_academico === 'GRADUADO' || aprobadas >= totalMalla);
+    const pazYSalvo = mat.saldoTotal <= 0;
+    let motivo = null;
+    if (!cursoCompleto) {
+        motivo = totalMalla
+            ? `El certificado solo se genera al terminar el curso completo: llevas ${aprobadas} de ${totalMalla} asignaturas aprobadas.`
+            : 'Tu programa aún no tiene malla curricular configurada.';
+    } else if (!pazYSalvo) {
+        motivo = `Debes estar a Paz y Salvo con todos los módulos del curso para generar el certificado (saldo pendiente: $${Math.round(mat.saldoTotal).toLocaleString('es-CO')} COP).`;
+    }
+
+    return {
+        elegible: cursoCompleto && pazYSalvo,
+        motivo,
+        programa: nombrePrograma(u.programa, u.programa_tipo),
+        aprobadas,
+        totalMalla,
+        cursoCompleto,
+        saldoTotal: mat.saldoTotal,
+        pazYSalvo
+    };
+}
+
 app.get('/api/certificados/mios', auth, async (req, res) => {
-    const r = await db.query(
-        `SELECT codigo_verificacion, tipo_certificado, fecha_emision FROM certificados
-         WHERE usuario_id = $1 AND activo ORDER BY id DESC`,
-        [req.user.id]
-    );
-    res.json({ success: true, certificados: r.rows });
+    const [r, elegibilidad] = await Promise.all([
+        db.query(
+            `SELECT codigo_verificacion, tipo_certificado, fecha_emision FROM certificados
+             WHERE usuario_id = $1 AND activo ORDER BY id DESC`,
+            [req.user.id]
+        ),
+        elegibilidadCertificado(req.user.id)
+    ]);
+    res.json({ success: true, certificados: r.rows, elegibilidad });
 });
 
 app.post('/api/certificados', auth, rol('Estudiante'), async (req, res) => {
-    const mat = await db.query('SELECT 1 FROM matriculas WHERE estudiante_id = $1 LIMIT 1', [req.user.id]);
-    if (!mat.rows.length) {
-        return res.status(400).json({ success: false, message: 'No tienes asignaturas matriculadas' });
-    }
-    const pago = await db.query(
-        `SELECT t.id FROM transacciones t
-         WHERE t.usuario_id = $1 AND t.estado = 'ACCEPTED' AND t.tipo = 'CERTIFICADO'
-           AND NOT EXISTS (SELECT 1 FROM certificados c WHERE c.transaccion_id = t.id)
-         ORDER BY t.id LIMIT 1`,
-        [req.user.id]
-    );
-    if (!pago.rows.length) {
-        return res.status(402).json({ success: false, message: 'Debes completar el pago antes de generar el certificado' });
+    const el = await elegibilidadCertificado(req.user.id);
+    if (!el.elegible) {
+        return res.status(el.cursoCompleto && !el.pazYSalvo ? 402 : 400).json({ success: false, message: el.motivo });
     }
     const codigo = `CEP-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-    try {
-        await db.query(
-            `INSERT INTO certificados (codigo_verificacion, usuario_id, tipo_certificado, transaccion_id)
-             VALUES ($1, $2, 'Certificado de Estudios y Paz y Salvo', $3)`,
-            [codigo, req.user.id, pago.rows[0].id]
-        );
-    } catch (e) {
-        if (e.code === '23505') return res.status(409).json({ success: false, message: 'Ese pago ya fue usado, intenta de nuevo' });
-        throw e;
-    }
+    await db.query(
+        `INSERT INTO certificados (codigo_verificacion, usuario_id, tipo_certificado, transaccion_id)
+         VALUES ($1, $2, 'Certificado de Culminación de Estudios y Paz y Salvo', NULL)`,
+        [codigo, req.user.id]
+    );
     res.status(201).json({ success: true, codigo });
 });
 
