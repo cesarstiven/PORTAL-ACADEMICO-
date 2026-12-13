@@ -8,7 +8,7 @@ const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 require('dotenv').config();
 const db = require('./db');
-const { NOTA_MINIMA, num, periodoActual, resumenNotas } = require('./academico');
+const { NOTA_MINIMA, num, periodoActual, resumenNotas, estaAprobada, evaluarHistorialAsignaturas } = require('./academico');
 const excel = require('./excel');
 
 const PORT = process.env.PORT || 5000;
@@ -58,6 +58,7 @@ app.use((req, res, next) => {
 });
 // Render pone el servidor detrás de un proxy: así req.ip es la IP real del visitante
 app.set('trust proxy', 1);
+app.use('/api/admin/matriculas/masiva', express.json({ limit: '64kb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 // Imágenes y fuentes casi nunca cambian: el navegador las guarda 7 días (si se cambia un logo, se ve al vencer o con Ctrl+F5)
@@ -380,7 +381,7 @@ app.get('/api/notas', auth, rol('Estudiante'), async (req, res) => {
          FROM matriculas m
          JOIN asignaturas a ON a.id = m.asignatura_id
          LEFT JOIN calificaciones c ON c.matricula_id = m.id
-         WHERE m.estudiante_id = $1
+         WHERE m.estudiante_id = $1 AND m.estado = 'activa'
          GROUP BY a.id, a.nombre, m.periodo
          ORDER BY m.periodo DESC, a.nombre`,
         [req.user.id]
@@ -399,7 +400,7 @@ let asistenciasListas = null;
 const asegurarAsistencias = () => (asistenciasListas ||= db.query(
     `CREATE TABLE IF NOT EXISTS asistencias (
         id SERIAL PRIMARY KEY,
-        matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE CASCADE,
+        matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE RESTRICT,
         semana SMALLINT NOT NULL CHECK (semana BETWEEN 1 AND 4),
         estado VARCHAR(10) NOT NULL CHECK (estado IN ('ASISTIO', 'FALTA', 'EXCUSA')),
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -432,7 +433,7 @@ app.get('/api/docente/asignaturas', auth, rol('Docente', 'Administrador'), async
              JOIN usuarios u ON u.id = m.estudiante_id
              LEFT JOIN calificaciones c ON c.matricula_id = m.id
              LEFT JOIN asistencias asis ON asis.matricula_id = m.id
-             WHERE m.asignatura_id = ANY($1)
+             WHERE m.asignatura_id = ANY($1) AND m.estado = 'activa'
              GROUP BY m.id, m.asignatura_id, u.nombre_completo, u.username, u.documento
              ORDER BY u.nombre_completo`,
             [ids]
@@ -466,7 +467,7 @@ app.post('/api/docente/notas', auth, rol('Docente', 'Administrador'), async (req
         return res.status(400).json({ success: false, message: 'Datos inválidos: corte 1-3 y nota entre 0.0 y 5.0' });
     }
     const m = await db.query(
-        `SELECT a.docente_id FROM matriculas m JOIN asignaturas a ON a.id = m.asignatura_id WHERE m.id = $1`,
+        `SELECT a.docente_id FROM matriculas m JOIN asignaturas a ON a.id = m.asignatura_id WHERE m.id = $1 AND m.estado = 'activa'`,
         [matriculaId]
     );
     if (!m.rows.length) return res.status(404).json({ success: false, message: 'Matrícula no encontrada' });
@@ -508,7 +509,7 @@ async function estudiantesDeAsignatura(asignaturaId) {
          FROM matriculas m JOIN usuarios u ON u.id = m.estudiante_id
          LEFT JOIN calificaciones c ON c.matricula_id = m.id
          LEFT JOIN asistencias asis ON asis.matricula_id = m.id
-         WHERE m.asignatura_id = $1
+         WHERE m.asignatura_id = $1 AND m.estado = 'activa'
          GROUP BY m.id, u.nombre_completo, u.username, u.documento, u.jornada ORDER BY u.nombre_completo`,
         [asignaturaId]
     );
@@ -520,7 +521,7 @@ async function estudiantesDeAsignatura(asignaturaId) {
 }
 
 const matriculasDe = async (asignaturaId) =>
-    new Set((await db.query('SELECT id FROM matriculas WHERE asignatura_id = $1', [asignaturaId])).rows.map((r) => r.id));
+    new Set((await db.query(`SELECT id FROM matriculas WHERE asignatura_id = $1 AND estado = 'activa'`, [asignaturaId])).rows.map((r) => r.id));
 
 // Guardar varias notas y/o asistencias de una asignatura en una sola operación (tabla editable o Excel GA-F006)
 const ESTADOS_ASISTENCIA = ['ASISTIO', 'FALTA', 'EXCUSA'];
@@ -630,7 +631,8 @@ app.post('/api/docente/plantilla/:id', auth, rol('Docente', 'Administrador'), su
 app.get('/api/admin/resumen', auth, rol('Administrador'), async (req, res) => {
     const usuarios = await db.query(
         `SELECT u.id, u.username, u.nombre_completo, u.email, u.tipo_documento, u.documento, u.telefono,
-                r.nombre AS rol, u.programa_id, p.nombre AS programa, u.municipio, u.jornada
+                r.nombre AS rol, u.programa_id, p.nombre AS programa, u.municipio, u.jornada,
+                u.estado_academico, u.estado_cuenta
          FROM usuarios u JOIN roles r ON r.id = u.rol_id
          LEFT JOIN programas p ON p.id = u.programa_id ORDER BY u.id`
     );
@@ -638,7 +640,7 @@ app.get('/api/admin/resumen', auth, rol('Administrador'), async (req, res) => {
         `SELECT a.id, a.nombre, a.docente_id, u.nombre_completo AS docente,
                 COALESCE((SELECT json_agg(json_build_object('id', pa.programa_id, 'nivel', pa.nivel)) FROM programa_asignaturas pa
                           WHERE pa.asignatura_id = a.id), '[]') AS programas,
-                (SELECT COUNT(*) FROM matriculas m WHERE m.asignatura_id = a.id)::int AS estudiantes
+                (SELECT COUNT(*) FROM matriculas m WHERE m.asignatura_id = a.id AND m.estado = 'activa')::int AS estudiantes
          FROM asignaturas a LEFT JOIN usuarios u ON u.id = a.docente_id ORDER BY a.nombre`
     );
     const programas = await db.query(
@@ -887,7 +889,7 @@ app.post('/api/admin/usuarios/lote', auth, rol('Administrador'), subirExcel, asy
     res.status(201).json({ success: true, confirmado: true, message: partes.join(' y '), creados, actualizados });
 });
 
-// Quién ve qué: cada matrícula con su estudiante, asignatura, curso y docente
+// Quién ve qué: cada matrícula activa con su estudiante, asignatura, curso y docente
 async function listaMatriculas() {
     return (await db.query(
         `SELECT m.id, m.periodo, e.id AS estudiante_id, e.username AS usuario, e.nombre_completo AS estudiante, e.tipo_documento, e.documento,
@@ -897,12 +899,312 @@ async function listaMatriculas() {
          JOIN asignaturas a ON a.id = m.asignatura_id
          LEFT JOIN programas p ON p.id = e.programa_id
          LEFT JOIN usuarios d ON d.id = a.docente_id
+         WHERE m.estado = 'activa'
          ORDER BY m.periodo DESC, a.nombre, e.nombre_completo`
     )).rows;
 }
 
+const MAX_ESTUDIANTES_MASIVA = 200;
+const idempotenciaMasiva = new Map();
+const enVueloMasiva = new Map();
+
+async function registrarAuditoria(cli, { usuarioId, accion, matriculaId = null, estudianteId = null, asignaturaId = null, periodo = null, motivo = null, snapshot = null }) {
+    await cli.query(
+        `INSERT INTO auditoria_matriculas (usuario_id, accion, matricula_id, estudiante_id, asignatura_id, periodo, motivo, snapshot)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [usuarioId || null, accion, matriculaId, estudianteId, asignaturaId, periodo, motivo ? String(motivo).slice(0, 200) : null, snapshot ? JSON.stringify(snapshot) : null]
+    );
+}
+
+async function verificarPeriodoAbierto(cli, periodo) {
+    if (!/^\d{4}-[AB]$/.test(periodo)) {
+        throw httpError(400, 'Periodo inválido: usa el formato 2026-A o 2026-B');
+    }
+    const r = await cli.query('SELECT codigo, estado FROM periodos WHERE codigo = $1', [periodo]);
+    if (!r.rows.length) {
+        throw httpError(409, `El periodo ${periodo} no existe en el catálogo. Crea el periodo en el panel de periodos para habilitar matrículas.`);
+    }
+    if (r.rows[0].estado !== 'abierto') {
+        throw httpError(409, `El periodo ${periodo} está cerrado. No se permiten cambios en matrículas.`);
+    }
+    return r.rows[0];
+}
+
+// Valida que las asignaturas existan y pertenezcan al programa indicado o sean generales (sin programa en la malla)
+async function validarAsignaturasParaPrograma(cli, asignaturaIds, programaId) {
+    const ids = [...new Set((asignaturaIds || []).map((x) => parseInt(x, 10)).filter((n) => n > 0))];
+    if (!ids.length) return { validas: [], invalidas: [] };
+    const r = await cli.query(
+        `SELECT a.id, a.nombre,
+                EXISTS (SELECT 1 FROM programa_asignaturas pa WHERE pa.asignatura_id = a.id) AS tiene_programas,
+                EXISTS (SELECT 1 FROM programa_asignaturas pa WHERE pa.asignatura_id = a.id AND pa.programa_id = $2) AS en_programa
+         FROM asignaturas a
+         WHERE a.id = ANY($1::int[])`,
+        [ids, programaId || 0]
+    );
+    const encontradas = new Map(r.rows.map((x) => [x.id, x]));
+    const validas = [];
+    const invalidas = [];
+    for (const id of ids) {
+        const asig = encontradas.get(id);
+        if (!asig) {
+            invalidas.push({ id, motivo: 'La asignatura no existe' });
+        } else if (asig.tiene_programas && !asig.en_programa) {
+            invalidas.push({ id, nombre: asig.nombre, motivo: 'No pertenece al programa del estudiante' });
+        } else {
+            validas.push(asig);
+        }
+    }
+    return { validas, invalidas };
+}
+
+// Endpoint liviano de estudiantes para combobox/buscador sin depender de /api/admin/resumen
+app.get('/api/admin/estudiantes', auth, rol('Administrador'), async (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const soloActivos = req.query.activos === '1' || req.query.activos === 'true';
+    const params = [];
+    const filtros = [`r.nombre = 'Estudiante'`];
+    if (soloActivos) {
+        filtros.push(`u.estado_cuenta = 'ACTIVO'`, `u.estado_academico = 'ACTIVO'`);
+    }
+    if (q) {
+        params.push(`%${q}%`);
+        const idx = params.length;
+        filtros.push(`(LOWER(u.nombre_completo) LIKE $${idx} OR LOWER(u.username) LIKE $${idx} OR COALESCE(u.documento, '') LIKE $${idx})`);
+    }
+    const r = await db.query(
+        `SELECT u.id, u.username, u.nombre_completo, u.tipo_documento, u.documento,
+                u.programa_id, p.nombre AS programa, p.unidad AS programa_unidad,
+                u.estado_academico, u.estado_cuenta
+         FROM usuarios u
+         JOIN roles r ON r.id = u.rol_id
+         LEFT JOIN programas p ON p.id = u.programa_id
+         WHERE ${filtros.join(' AND ')}
+         ORDER BY u.nombre_completo`,
+        params
+    );
+
+    const avancePorEst = new Map();
+    if (r.rows.length) {
+        const estIds = r.rows.map((u) => u.id);
+        const histRes = await db.query(
+            `SELECT m.estudiante_id, m.asignatura_id, m.periodo, m.estado, pa.nivel,
+                    MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
+                    MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
+                    MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
+             FROM matriculas m
+             JOIN usuarios u ON u.id = m.estudiante_id
+             JOIN programa_asignaturas pa ON pa.programa_id = u.programa_id AND pa.asignatura_id = m.asignatura_id
+             LEFT JOIN calificaciones c ON c.matricula_id = m.id
+             WHERE m.estudiante_id = ANY($1::int[]) AND m.estado = 'activa'
+             GROUP BY m.id, m.estudiante_id, m.asignatura_id, m.periodo, m.estado, pa.nivel`,
+            [estIds]
+        );
+        const filasPorEst = new Map();
+        for (const row of histRes.rows) {
+            if (!filasPorEst.has(row.estudiante_id)) filasPorEst.set(row.estudiante_id, []);
+            filasPorEst.get(row.estudiante_id).push(row);
+        }
+        for (const [estId, filas] of filasPorEst) {
+            const { aprobadasIds } = evaluarHistorialAsignaturas(filas);
+            const nivelActual = filas.reduce((max, f) => Math.max(max, Number(f.nivel) || 0), 0) || null;
+            avancePorEst.set(estId, { aprobadas: aprobadasIds.size, nivel_actual: nivelActual });
+        }
+    }
+
+    const estudiantes = r.rows.map((u) => {
+        const av = avancePorEst.get(u.id);
+        return {
+            ...u,
+            aprobadas: av ? av.aprobadas : 0,
+            nivel_actual: av ? av.nivel_actual : null
+        };
+    });
+    res.json({ success: true, estudiantes });
+});
+
+// Gestión de periodos académicos (catálogo oficial)
+app.get('/api/admin/periodos', auth, rol('Administrador'), async (req, res) => {
+    const actual = periodoActual();
+    const r = await db.query(
+        `SELECT p.codigo, p.estado, p.creado_en, p.cerrado_en,
+                (SELECT COUNT(*)::int FROM matriculas m WHERE m.periodo = p.codigo AND m.estado = 'activa') AS matriculas_activas
+         FROM periodos p
+         ORDER BY p.codigo DESC`
+    );
+    const periodoActualExiste = r.rows.some((p) => p.codigo === actual);
+    res.json({
+        success: true,
+        periodoActual: actual,
+        periodoActualExiste,
+        aviso: periodoActualExiste ? null : `El periodo actual (${actual}) aún no existe. Crea el periodo en el panel de periodos para matricular.`,
+        periodos: r.rows
+    });
+});
+
+app.post('/api/admin/periodos', auth, rol('Administrador'), async (req, res) => {
+    const codigo = String(req.body?.codigo || '').trim().toUpperCase();
+    const estado = String(req.body?.estado || 'abierto').trim().toLowerCase();
+    if (!/^\d{4}-[AB]$/.test(codigo)) {
+        return res.status(400).json({ success: false, message: 'Código de periodo inválido (usa YYYY-A o YYYY-B)' });
+    }
+    if (!['abierto', 'cerrado'].includes(estado)) {
+        return res.status(400).json({ success: false, message: 'Estado de periodo inválido (abierto o cerrado)' });
+    }
+    try {
+        const creado = await conTransaccion(async (cli) => {
+            const ins = await cli.query(
+                `INSERT INTO periodos (codigo, estado, cerrado_en)
+                 VALUES ($1, $2, CASE WHEN $2 = 'cerrado' THEN NOW() ELSE NULL END)
+                 RETURNING codigo, estado, creado_en, cerrado_en`,
+                [codigo, estado]
+            );
+            await registrarAuditoria(cli, {
+                usuarioId: req.user.id,
+                accion: 'periodo_creado',
+                periodo: codigo,
+                snapshot: { codigo, estado }
+            });
+            return ins.rows[0];
+        });
+        res.status(201).json({ success: true, periodo: creado, message: `Periodo ${codigo} creado (${estado}).` });
+    } catch (e) {
+        if (e.code === '23505') return res.status(409).json({ success: false, message: `El periodo ${codigo} ya existe` });
+        throw e;
+    }
+});
+
+app.patch('/api/admin/periodos/:codigo', auth, rol('Administrador'), async (req, res) => {
+    const codigo = String(req.params.codigo || '').trim().toUpperCase();
+    const estado = String(req.body?.estado || '').trim().toLowerCase();
+    if (!/^\d{4}-[AB]$/.test(codigo)) {
+        return res.status(400).json({ success: false, message: 'Código de periodo inválido' });
+    }
+    if (!['abierto', 'cerrado'].includes(estado)) {
+        return res.status(400).json({ success: false, message: 'El estado debe ser abierto o cerrado' });
+    }
+    const actualizado = await conTransaccion(async (cli) => {
+        const cur = await cli.query('SELECT codigo, estado FROM periodos WHERE codigo = $1 FOR UPDATE', [codigo]);
+        if (!cur.rows.length) throw httpError(404, `Periodo ${codigo} no encontrado`);
+        if (estado === 'cerrado') {
+            const otros = await cli.query(`SELECT COUNT(*)::int AS total FROM periodos WHERE estado = 'abierto' AND codigo <> $1`, [codigo]);
+            if (otros.rows[0].total === 0) {
+                throw httpError(409, 'No puedes cerrar el único periodo abierto. Abre o crea otro periodo primero.');
+            }
+        }
+        const upd = await cli.query(
+            `UPDATE periodos
+             SET estado = $2, cerrado_en = CASE WHEN $2 = 'cerrado' THEN NOW() ELSE NULL END
+             WHERE codigo = $1
+             RETURNING codigo, estado, creado_en, cerrado_en`,
+            [codigo, estado]
+        );
+        if (cur.rows[0].estado !== estado) {
+            await registrarAuditoria(cli, {
+                usuarioId: req.user.id,
+                accion: estado === 'cerrado' ? 'periodo_cerrado' : 'periodo_abierto',
+                periodo: codigo,
+                motivo: req.body?.motivo || null,
+                snapshot: { anterior: cur.rows[0].estado, nuevo: estado }
+            });
+        }
+        return upd.rows[0];
+    });
+    res.json({ success: true, periodo: actualizado, message: `Periodo ${codigo} ${estado === 'abierto' ? 'abierto' : 'cerrado'}.` });
+});
+
 app.get('/api/admin/matriculas', auth, rol('Administrador'), async (req, res) => {
     res.json({ success: true, matriculas: await listaMatriculas() });
+});
+
+// Contexto académico completo de un estudiante para matricular (programa, avance, historial por materia y carga del periodo)
+app.get('/api/admin/matriculas/estudiante/:id', auth, rol('Administrador'), async (req, res) => {
+    const estudianteId = parseInt(req.params.id, 10) || 0;
+    const periodo = String(req.query.periodo || '').trim().toUpperCase() || periodoActual();
+    if (!/^\d{4}-[AB]$/.test(periodo)) {
+        return res.status(400).json({ success: false, message: 'Periodo inválido: usa el formato 2026-A o 2026-B' });
+    }
+    const estRes = await db.query(
+        `SELECT u.id, u.username, u.nombre_completo, u.tipo_documento, u.documento,
+                u.programa_id, p.nombre AS programa, p.tipo AS programa_tipo, p.unidad AS programa_unidad,
+                u.jornada, u.municipio, u.estado_academico, u.estado_cuenta, u.motivo_estado
+         FROM usuarios u
+         JOIN roles r ON r.id = u.rol_id
+         LEFT JOIN programas p ON p.id = u.programa_id
+         WHERE u.id = $1 AND r.nombre = 'Estudiante'`,
+        [estudianteId]
+    );
+    if (!estRes.rows.length) {
+        return res.status(404).json({ success: false, message: 'Estudiante no encontrado' });
+    }
+    const est = estRes.rows[0];
+    await asegurarAsistencias();
+    const [mallaRes, matsRes] = await Promise.all([
+        est.programa_id
+            ? db.query('SELECT asignatura_id, nivel FROM programa_asignaturas WHERE programa_id = $1', [est.programa_id])
+            : Promise.resolve({ rows: [] }),
+        db.query(
+            `SELECT m.id, m.asignatura_id, m.periodo, m.estado, m.fecha_retiro, m.motivo_retiro,
+                    a.nombre AS asignatura, d.nombre_completo AS docente,
+                    MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
+                    MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
+                    MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3,
+                    COUNT(DISTINCT c.id)::int AS notas_count,
+                    (SELECT COUNT(*)::int FROM asistencias asis WHERE asis.matricula_id = m.id) AS asistencias_count
+             FROM matriculas m
+             JOIN asignaturas a ON a.id = m.asignatura_id
+             LEFT JOIN usuarios d ON d.id = a.docente_id
+             LEFT JOIN calificaciones c ON c.matricula_id = m.id
+             WHERE m.estudiante_id = $1
+             GROUP BY m.id, m.asignatura_id, m.periodo, m.estado, m.fecha_retiro, m.motivo_retiro, a.nombre, d.nombre_completo
+             ORDER BY m.periodo DESC, a.nombre`,
+            [estudianteId]
+        )
+    ]);
+
+    const nivelPorAsig = new Map(mallaRes.rows.map((r) => [r.asignatura_id, r.nivel]));
+    const { historial, aprobadasIds } = evaluarHistorialAsignaturas(matsRes.rows);
+    const cargaPeriodo = [];
+    const retiradasPeriodo = [];
+
+    for (const row of matsRes.rows) {
+        if (row.periodo !== periodo) continue;
+        const info = resumenNotas(row.c1, row.c2, row.c3);
+        const item = {
+            id: row.id,
+            asignatura_id: row.asignatura_id,
+            asignatura: row.asignatura,
+            docente: row.docente,
+            nivel: nivelPorAsig.get(row.asignatura_id) ?? null,
+            definitiva: info.completa ? info.acumulado : null,
+            estado: info.estado,
+            estado_matricula: row.estado,
+            notas_count: row.notas_count,
+            asistencias_count: row.asistencias_count,
+            fecha_retiro: row.fecha_retiro,
+            motivo_retiro: row.motivo_retiro
+        };
+        if (row.estado === 'activa') cargaPeriodo.push(item);
+        else retiradasPeriodo.push(item);
+    }
+
+    const totalMalla = mallaRes.rows.length;
+    const aprobadas = est.estado_academico === 'GRADUADO'
+        ? totalMalla
+        : mallaRes.rows.filter((r) => aprobadasIds.has(r.asignatura_id)).length;
+
+    res.json({
+        success: true,
+        periodo,
+        estudiante: {
+            ...est,
+            programa_oficial: est.programa ? nombrePrograma(est.programa, est.programa_tipo) : null
+        },
+        avance: { aprobadas, totalMalla },
+        historial,
+        cargaPeriodo,
+        retiradasPeriodo
+    });
 });
 
 // Docente válido por id (o null = sin docente)
@@ -939,7 +1241,7 @@ const SQL_CURSOS_ASIG = `(SELECT string_agg(p.nombre, ' / ' ORDER BY p.nombre) F
 app.get('/api/admin/academico/exportar', auth, rol('Administrador'), async (req, res) => {
     const asignaturas = (await db.query(
         `SELECT a.id, a.nombre, ${SQL_CURSOS_ASIG} AS curso, d.username AS docente_usuario, d.nombre_completo AS docente,
-                (SELECT COUNT(*) FROM matriculas m WHERE m.asignatura_id = a.id)::int AS estudiantes
+                (SELECT COUNT(*) FROM matriculas m WHERE m.asignatura_id = a.id AND m.estado = 'activa')::int AS estudiantes
          FROM asignaturas a LEFT JOIN usuarios d ON d.id = a.docente_id
          ORDER BY curso NULLS LAST, a.nombre`
     )).rows;
@@ -1005,7 +1307,7 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
         `SELECT u.id, u.username, u.nombre_completo FROM usuarios u JOIN roles r ON r.id = u.rol_id
          WHERE r.nombre = 'Estudiante' AND LOWER(u.username) = ANY($1)`, [usuarios]
     )).rows.map((u) => [u.username.toLowerCase(), u]));
-    const existentes = new Map((await db.query('SELECT estudiante_id, asignatura_id, periodo FROM matriculas')).rows.map((m) => [`${m.estudiante_id}-${m.asignatura_id}`, m.periodo]));
+    const existentes = new Map((await db.query(`SELECT estudiante_id, asignatura_id, periodo FROM matriculas WHERE estado = 'activa'`)).rows.map((m) => [`${m.estudiante_id}-${m.asignatura_id}`, m.periodo]));
     const enArchivo = new Set();
     const periodoPorDefecto = periodoActual();
     const matriculas = leido.matriculas.map((f) => {
@@ -1065,8 +1367,11 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
             const nuevas = matriculas.filter((m) => m.accion === 'crear');
             if (nuevas.length) {
                 await cliente.query(
-                    `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
-                     SELECT * FROM unnest($1::int[], $2::int[], $3::varchar[]) ON CONFLICT DO NOTHING`,
+                    `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo, estado)
+                     SELECT t.est, t.asig, t.per, 'activa'
+                     FROM unnest($1::int[], $2::int[], $3::varchar[]) AS t(est, asig, per)
+                     ON CONFLICT (estudiante_id, asignatura_id, periodo) DO UPDATE
+                     SET estado = 'activa', fecha_retiro = NULL, motivo_retiro = NULL`,
                     [nuevas.map((m) => m.estudianteId), nuevas.map((m) => m.asigId ?? idNueva.get(m.nueva)), nuevas.map((m) => m.periodo)]
                 );
             }
@@ -1100,64 +1405,601 @@ app.post('/api/admin/asignaturas', auth, rol('Administrador'), async (req, res) 
     }
 });
 
-// Matrícula: con curso (programa) liga al estudiante y lo inscribe en una asignatura o en las del semestre (o mes) elegido
+// Matrícula individual: valida periodo abierto, estudiante activo, pertenencia al programa y materias aprobadas
 app.post('/api/admin/matriculas', auth, rol('Administrador'), async (req, res) => {
     const b = req.body || {};
     const estudianteId = parseInt(b.estudiante_id, 10) || 0;
     const programaId = b.programa_id ? parseInt(b.programa_id, 10) || 0 : null;
     const asignaturaId = b.asignatura_id ? parseInt(b.asignatura_id, 10) || 0 : null;
+    const asignaturaIdsRaw = Array.isArray(b.asignatura_ids)
+        ? [...new Set(b.asignatura_ids.map((x) => parseInt(x, 10)).filter((n) => n > 0))]
+        : [];
     const nivel = parseInt(b.nivel, 10) || 1;
     const periodo = String(b.periodo || '').trim().toUpperCase() || periodoActual();
-    if (!/^\d{4}-[AB]$/.test(periodo)) {
-        return res.status(400).json({ success: false, message: 'Periodo inválido: usa el formato 2026-A o 2026-B' });
+    const actualizarPrograma = b.actualizar_programa === true;
+    const permitirAprobadas = b.permitir_aprobadas === true;
+
+    await verificarPeriodoAbierto(db, periodo);
+    if (!programaId && !asignaturaId && !asignaturaIdsRaw.length) {
+        return res.status(400).json({ success: false, message: 'Elige un curso o al menos una asignatura' });
     }
-    if (!programaId && !asignaturaId) {
-        return res.status(400).json({ success: false, message: 'Elige un curso o una asignatura' });
-    }
-    const est = await db.query(
-        `SELECT u.id FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1 AND r.nombre = 'Estudiante'`,
+
+    const estRes = await db.query(
+        `SELECT u.id, u.nombre_completo, u.programa_id, u.estado_cuenta, u.estado_academico
+         FROM usuarios u JOIN roles r ON r.id = u.rol_id
+         WHERE u.id = $1 AND r.nombre = 'Estudiante'`,
         [estudianteId]
     );
-    if (!est.rows.length) return res.status(400).json({ success: false, message: 'Estudiante inválido' });
+    if (!estRes.rows.length) return res.status(400).json({ success: false, message: 'Estudiante inválido' });
+    const est = estRes.rows[0];
+    if (est.estado_cuenta !== 'ACTIVO' || est.estado_academico !== 'ACTIVO') {
+        return res.status(409).json({
+            success: false,
+            message: `No se puede matricular: el estudiante tiene estado académico ${est.estado_academico} y cuenta ${est.estado_cuenta}.`
+        });
+    }
 
     let curso = null;
     if (programaId) {
         const p = await db.query('SELECT nombre FROM programas WHERE id = $1', [programaId]);
         if (!p.rows.length) return res.status(400).json({ success: false, message: 'Curso inválido' });
         curso = p.rows[0].nombre;
-        await db.query('UPDATE usuarios SET programa_id = $2 WHERE id = $1', [estudianteId, programaId]);
     }
-    const ids = asignaturaId
-        ? [asignaturaId]
-        : (await db.query('SELECT asignatura_id AS id FROM programa_asignaturas WHERE programa_id = $1 AND nivel = $2', [programaId, nivel])).rows.map((a) => a.id);
-    let nuevas = 0;
-    if (ids.length) {
-        try {
-            const r = await db.query(
-                `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
-                 SELECT $1, unnest($2::int[]), $3 ON CONFLICT DO NOTHING RETURNING id`,
-                [estudianteId, ids, periodo]
-            );
-            nuevas = r.rowCount;
-        } catch (e) {
-            if (e.code === '23503') return res.status(400).json({ success: false, message: 'Asignatura inválida' });
-            throw e;
+
+    const programaObjetivo = actualizarPrograma && programaId ? programaId : est.programa_id;
+    let ids = [];
+    if (asignaturaIdsRaw.length) {
+        ids = asignaturaIdsRaw;
+    } else if (asignaturaId) {
+        ids = [asignaturaId];
+    } else if (programaId) {
+        if (!actualizarPrograma && est.programa_id && est.programa_id !== programaId) {
+            return res.status(400).json({
+                success: false,
+                message: 'El curso indicado no coincide con el programa actual del estudiante (envía actualizar_programa: true para cambiarlo).'
+            });
+        }
+        ids = (await db.query('SELECT asignatura_id AS id FROM programa_asignaturas WHERE programa_id = $1 AND nivel = $2', [programaId, nivel])).rows.map((a) => a.id);
+    }
+    if (!ids.length) {
+        return res.status(400).json({ success: false, message: 'No hay asignaturas seleccionadas para matricular' });
+    }
+
+    const { validas, invalidas } = await validarAsignaturasParaPrograma(db, ids, programaObjetivo);
+    if (invalidas.length) {
+        const detalle = invalidas.map((x) => `${x.nombre || `ID ${x.id}`} (${x.motivo})`).join(', ');
+        return res.status(400).json({
+            success: false,
+            invalidas,
+            message: `Asignatura(s) inválida(s) para el programa del estudiante: ${detalle}`
+        });
+    }
+
+    if (!permitirAprobadas) {
+        const histRes = await db.query(
+            `SELECT m.asignatura_id, m.periodo, m.estado,
+                    MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
+                    MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
+                    MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
+             FROM matriculas m LEFT JOIN calificaciones c ON c.matricula_id = m.id
+             WHERE m.estudiante_id = $1 AND m.asignatura_id = ANY($2::int[]) AND m.estado = 'activa'
+             GROUP BY m.id, m.asignatura_id, m.periodo, m.estado`,
+            [estudianteId, validas.map((v) => v.id)]
+        );
+        const { aprobadasIds } = evaluarHistorialAsignaturas(histRes.rows);
+        const yaAprobadas = validas.filter((v) => aprobadasIds.has(v.id));
+        if (yaAprobadas.length) {
+            return res.status(409).json({
+                success: false,
+                aprobadas: yaAprobadas.map((a) => ({ id: a.id, nombre: a.nombre })),
+                message: `No puedes matricular asignaturas ya aprobadas: ${yaAprobadas.map((a) => a.nombre).join(', ')}.`
+            });
         }
     }
-    let message = curso ? `Inscrito en ${curso} (${periodo}). ` : '';
-    if (!ids.length) message += 'Ese curso aún no tiene asignaturas cargadas.';
-    else if (!nuevas) message += 'Ya estaba matriculado en esa(s) asignatura(s).';
-    else message += `${nuevas} asignatura(s) matriculada(s) en ${periodo}.`;
-    res.status(201).json({ success: true, message: message.trim() });
+
+    let nuevas = 0;
+    let reactivadas = 0;
+    let yaInscritas = 0;
+    await conTransaccion(async (cli) => {
+        if (actualizarPrograma && programaId && est.programa_id !== programaId) {
+            await cli.query('UPDATE usuarios SET programa_id = $2 WHERE id = $1', [estudianteId, programaId]);
+            await registrarAuditoria(cli, {
+                usuarioId: req.user.id,
+                accion: 'cambio_programa',
+                estudianteId,
+                periodo,
+                snapshot: { programa_anterior: est.programa_id, programa_nuevo: programaId, programa_nombre: curso }
+            });
+        }
+        const exRes = await cli.query(
+            `SELECT id, asignatura_id, estado FROM matriculas
+             WHERE estudiante_id = $1 AND asignatura_id = ANY($2::int[]) AND periodo = $3 FOR UPDATE`,
+            [estudianteId, validas.map((v) => v.id), periodo]
+        );
+        const exMap = new Map(exRes.rows.map((r) => [r.asignatura_id, r]));
+
+        for (const asig of validas) {
+            const ex = exMap.get(asig.id);
+            if (ex && ex.estado === 'activa') {
+                yaInscritas++;
+                continue;
+            }
+            if (ex && ex.estado === 'retirada') {
+                await cli.query(
+                    `UPDATE matriculas SET estado = 'activa', fecha_retiro = NULL, motivo_retiro = NULL WHERE id = $1`,
+                    [ex.id]
+                );
+                const [nRes, aRes] = await Promise.all([
+                    cli.query('SELECT COUNT(*)::int AS total FROM calificaciones WHERE matricula_id = $1', [ex.id]),
+                    cli.query('SELECT COUNT(*)::int AS total FROM asistencias WHERE matricula_id = $1', [ex.id])
+                ]);
+                await registrarAuditoria(cli, {
+                    usuarioId: req.user.id,
+                    accion: 'reactivada',
+                    matriculaId: ex.id,
+                    estudianteId,
+                    asignaturaId: asig.id,
+                    periodo,
+                    snapshot: {
+                        asignatura: asig.nombre,
+                        notas_conservadas: nRes.rows[0].total,
+                        asistencias_conservadas: aRes.rows[0].total
+                    }
+                });
+                reactivadas++;
+                continue;
+            }
+            const ins = await cli.query(
+                `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo, estado)
+                 VALUES ($1, $2, $3, 'activa')
+                 ON CONFLICT (estudiante_id, asignatura_id, periodo) DO UPDATE
+                 SET estado = 'activa', fecha_retiro = NULL, motivo_retiro = NULL
+                 RETURNING id`,
+                [estudianteId, asig.id, periodo]
+            );
+            await registrarAuditoria(cli, {
+                usuarioId: req.user.id,
+                accion: 'matriculada',
+                matriculaId: ins.rows[0].id,
+                estudianteId,
+                asignaturaId: asig.id,
+                periodo,
+                snapshot: { asignatura: asig.nombre }
+            });
+            nuevas++;
+        }
+    });
+
+    const partes = [
+        curso && actualizarPrograma && est.programa_id !== programaId && `Programa actualizado a ${curso}`,
+        nuevas > 0 && `${nuevas} asignatura(s) matriculada(s) en ${periodo}`,
+        reactivadas > 0 && `${reactivadas} matrícula(s) reactivada(s) en ${periodo}`,
+        yaInscritas > 0 && `${yaInscritas} ya estaba(n) activa(s)`
+    ].filter(Boolean);
+    res.status(201).json({
+        success: true,
+        nuevas,
+        reactivadas,
+        yaInscritas,
+        message: (partes.join(' · ') || 'Sin cambios') + '.'
+    });
 });
 
-// ---------- Gerencia: cartera de matrículas y vigencia de cuentas ----------
-// El Gerente solo consulta y controla la vigencia; los abonos los registran Secretaria y Administrador.
+// Planificación compartida entre dry-run (/masiva/previsualizar) y ejecución (/masiva)
+async function planificarMasiva(b) {
+    const periodo = String(b?.periodo || '').trim().toUpperCase() || periodoActual();
+    await verificarPeriodoAbierto(db, periodo);
+
+    const programaId = parseInt(b?.programa_id, 10) || 0;
+    const nivel = parseInt(b?.nivel, 10) || 1;
+    const omitirAprobadas = b?.omitir_aprobadas !== false;
+    const actualizarPrograma = b?.actualizar_programa === true;
+    const estudianteIds = Array.isArray(b?.estudiante_ids)
+        ? [...new Set(b.estudiante_ids.map((x) => parseInt(x, 10)).filter((n) => n > 0))]
+        : [];
+    if (!programaId) throw httpError(400, 'Elige un curso o programa');
+    if (!estudianteIds.length) throw httpError(400, 'Selecciona al menos un estudiante');
+    if (estudianteIds.length > MAX_ESTUDIANTES_MASIVA) {
+        throw httpError(400, `El tope por lote es de ${MAX_ESTUDIANTES_MASIVA} estudiantes (enviaste ${estudianteIds.length}).`);
+    }
+
+    const progRes = await db.query('SELECT id, nombre FROM programas WHERE id = $1', [programaId]);
+    if (!progRes.rows.length) throw httpError(400, 'Curso inválido');
+    const programaNombre = progRes.rows[0].nombre;
+
+    const asigRaw = Array.isArray(b?.asignatura_ids)
+        ? [...new Set(b.asignatura_ids.map((x) => parseInt(x, 10)).filter((n) => n > 0))]
+        : [];
+    const asigSolicitadas = asigRaw.length
+        ? asigRaw
+        : (await db.query('SELECT asignatura_id AS id FROM programa_asignaturas WHERE programa_id = $1 AND nivel = $2', [programaId, nivel])).rows.map((r) => r.id);
+    if (!asigSolicitadas.length) throw httpError(400, 'No hay asignaturas configuradas para ese bloque');
+
+    const { validas: materiasValidas, invalidas: materiasInvalidas } = await validarAsignaturasParaPrograma(db, asigSolicitadas, programaId);
+    if (!materiasValidas.length) {
+        throw httpError(400, 'Ninguna de las asignaturas indicadas es válida para el programa seleccionado');
+    }
+
+    const estRes = await db.query(
+        `SELECT u.id, u.nombre_completo, u.programa_id, u.estado_cuenta, u.estado_academico
+         FROM usuarios u JOIN roles r ON r.id = u.rol_id
+         WHERE u.id = ANY($1::int[]) AND r.nombre = 'Estudiante'`,
+        [estudianteIds]
+    );
+    const encontrados = new Map(estRes.rows.map((u) => [u.id, u]));
+    const elegibles = [];
+    const detalleExcluidos = [];
+
+    for (const id of estudianteIds) {
+        const u = encontrados.get(id);
+        if (!u) {
+            detalleExcluidos.push({ id, motivo: 'No existe o no tiene rol Estudiante' });
+        } else if (u.estado_cuenta !== 'ACTIVO' || u.estado_academico !== 'ACTIVO') {
+            detalleExcluidos.push({
+                id: u.id,
+                nombre: u.nombre_completo,
+                motivo: `Estado ${u.estado_academico} / cuenta ${u.estado_cuenta}`
+            });
+        } else {
+            elegibles.push(u);
+        }
+    }
+
+    const aprobadasPorEst = new Map();
+    const existentesPorEst = new Map();
+    if (elegibles.length) {
+        const elegibleIds = elegibles.map((e) => e.id);
+        const asigIds = materiasValidas.map((m) => m.id);
+        const [histRes, exRes] = await Promise.all([
+            omitirAprobadas
+                ? db.query(
+                    `SELECT m.estudiante_id, m.asignatura_id, m.periodo, m.estado,
+                            MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
+                            MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
+                            MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
+                     FROM matriculas m JOIN calificaciones c ON c.matricula_id = m.id
+                     WHERE m.estudiante_id = ANY($1::int[]) AND m.asignatura_id = ANY($2::int[]) AND m.estado = 'activa'
+                     GROUP BY m.id, m.estudiante_id, m.asignatura_id, m.periodo, m.estado`,
+                    [elegibleIds, asigIds]
+                )
+                : Promise.resolve({ rows: [] }),
+            db.query(
+                `SELECT id, estudiante_id, asignatura_id, estado
+                 FROM matriculas
+                 WHERE estudiante_id = ANY($1::int[]) AND asignatura_id = ANY($2::int[]) AND periodo = $3`,
+                [elegibleIds, asigIds, periodo]
+            )
+        ]);
+
+        const filasPorEst = new Map();
+        for (const row of histRes.rows) {
+            if (!filasPorEst.has(row.estudiante_id)) filasPorEst.set(row.estudiante_id, []);
+            filasPorEst.get(row.estudiante_id).push(row);
+        }
+        for (const [eId, filas] of filasPorEst) {
+            aprobadasPorEst.set(eId, evaluarHistorialAsignaturas(filas).aprobadasIds);
+        }
+        for (const row of exRes.rows) {
+            if (!existentesPorEst.has(row.estudiante_id)) existentesPorEst.set(row.estudiante_id, new Map());
+            existentesPorEst.get(row.estudiante_id).set(row.asignatura_id, row);
+        }
+    }
+
+    let nuevas = 0;
+    let reactivadas = 0;
+    let yaInscritas = 0;
+    let aprobadasOmitidas = 0;
+    const planes = [];
+
+    for (const est of elegibles) {
+        const aprobadas = aprobadasPorEst.get(est.id) || new Set();
+        const exMap = existentesPorEst.get(est.id) || new Map();
+        const aInsertar = [];
+        const aReactivar = [];
+
+        for (const asig of materiasValidas) {
+            const ex = exMap.get(asig.id);
+            if (ex && ex.estado === 'activa') {
+                yaInscritas++;
+                continue;
+            }
+            if (omitirAprobadas && aprobadas.has(asig.id)) {
+                aprobadasOmitidas++;
+                continue;
+            }
+            if (ex && ex.estado === 'retirada') {
+                aReactivar.push({ matriculaId: ex.id, asignatura: asig });
+                reactivadas++;
+            } else {
+                aInsertar.push(asig);
+                nuevas++;
+            }
+        }
+        planes.push({ estudiante: est, aInsertar, aReactivar });
+    }
+
+    return {
+        periodo,
+        programaId,
+        programaNombre,
+        actualizarPrograma,
+        materiasValidas,
+        materiasInvalidas,
+        detalleExcluidos,
+        planes,
+        resumen: {
+            totalSolicitados: estudianteIds.length,
+            elegibles: elegibles.length,
+            nuevas,
+            reactivadas,
+            yaInscritas,
+            aprobadasOmitidas,
+            invalidas: materiasInvalidas.length,
+            excluidosPorEstado: detalleExcluidos.length
+        }
+    };
+}
+
+// Dry-run de matrícula masiva: simula conteos exactos sin modificar la base de datos
+app.post('/api/admin/matriculas/masiva/previsualizar', auth, rol('Administrador'), async (req, res) => {
+    const plan = await planificarMasiva(req.body);
+    res.json({
+        success: true,
+        dryRun: true,
+        topeLote: MAX_ESTUDIANTES_MASIVA,
+        periodo: plan.periodo,
+        programa: plan.programaNombre,
+        materiasValidas: plan.materiasValidas.map((m) => ({ id: m.id, nombre: m.nombre })),
+        materiasInvalidas: plan.materiasInvalidas,
+        detalleExcluidos: plan.detalleExcluidos,
+        resumen: plan.resumen
+    });
+});
+
+// Matrícula masiva: transacción por estudiante (éxito parcial seguro) + idempotencia contra doble clic
+app.post('/api/admin/matriculas/masiva', auth, rol('Administrador'), async (req, res) => {
+    const idemKey = String(req.get('idempotency-key') || req.body?.idempotency_key || '').trim();
+    if (idemKey.length > 120) {
+        return res.status(400).json({ success: false, message: 'Idempotency-Key demasiado largo (máximo 120 caracteres)' });
+    }
+    const payloadHash = crypto.createHash('sha256').update(JSON.stringify(req.body || {})).digest('hex');
+    const cacheKey = idemKey ? `${req.user.id}:${idemKey}` : null;
+
+    if (cacheKey) {
+        const ahora = Date.now();
+        for (const [k, v] of idempotenciaMasiva) {
+            if (ahora - v.ts > 60000) idempotenciaMasiva.delete(k);
+        }
+        const cached = idempotenciaMasiva.get(cacheKey);
+        if (cached) {
+            if (cached.payloadHash !== payloadHash) {
+                return res.status(409).json({ success: false, message: 'Esta clave de idempotencia ya fue usada con otros parámetros.' });
+            }
+            res.setHeader('Idempotent-Replayed', 'true');
+            return res.status(cached.status).json(cached.body);
+        }
+        if (enVueloMasiva.has(cacheKey)) {
+            const enCurso = await enVueloMasiva.get(cacheKey);
+            res.setHeader('Idempotent-Replayed', 'true');
+            return res.status(enCurso.status).json(enCurso.body);
+        }
+    }
+
+    const ejecutar = async () => {
+        const plan = await planificarMasiva(req.body);
+        if (!plan.planes.length) {
+            throw httpError(400, 'Ninguno de los estudiantes seleccionados está activo (excluidos por cuenta inactiva, retiro o graduación).');
+        }
+
+        let nuevas = 0;
+        let reactivadas = 0;
+        let procesados = 0;
+        const fallidos = [];
+
+        for (const item of plan.planes) {
+            const { estudiante, aInsertar, aReactivar } = item;
+            try {
+                await conTransaccion(async (cli) => {
+                    if ((plan.actualizarPrograma || !estudiante.programa_id) && estudiante.programa_id !== plan.programaId) {
+                        await cli.query('UPDATE usuarios SET programa_id = $2 WHERE id = $1', [estudiante.id, plan.programaId]);
+                        await registrarAuditoria(cli, {
+                            usuarioId: req.user.id,
+                            accion: 'cambio_programa',
+                            estudianteId: estudiante.id,
+                            periodo: plan.periodo,
+                            snapshot: { programa_anterior: estudiante.programa_id, programa_nuevo: plan.programaId, masiva: true }
+                        });
+                    }
+                    for (const asig of aInsertar) {
+                        const ins = await cli.query(
+                            `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo, estado)
+                             VALUES ($1, $2, $3, 'activa')
+                             ON CONFLICT (estudiante_id, asignatura_id, periodo) DO UPDATE
+                             SET estado = 'activa', fecha_retiro = NULL, motivo_retiro = NULL
+                             RETURNING id`,
+                            [estudiante.id, asig.id, plan.periodo]
+                        );
+                        await registrarAuditoria(cli, {
+                            usuarioId: req.user.id,
+                            accion: 'matriculada',
+                            matriculaId: ins.rows[0].id,
+                            estudianteId: estudiante.id,
+                            asignaturaId: asig.id,
+                            periodo: plan.periodo,
+                            snapshot: { asignatura: asig.nombre, masiva: true }
+                        });
+                        nuevas++;
+                    }
+                    for (const ret of aReactivar) {
+                        await cli.query(
+                            `UPDATE matriculas SET estado = 'activa', fecha_retiro = NULL, motivo_retiro = NULL WHERE id = $1`,
+                            [ret.matriculaId]
+                        );
+                        const [nRes, aRes] = await Promise.all([
+                            cli.query('SELECT COUNT(*)::int AS total FROM calificaciones WHERE matricula_id = $1', [ret.matriculaId]),
+                            cli.query('SELECT COUNT(*)::int AS total FROM asistencias WHERE matricula_id = $1', [ret.matriculaId])
+                        ]);
+                        await registrarAuditoria(cli, {
+                            usuarioId: req.user.id,
+                            accion: 'reactivada',
+                            matriculaId: ret.matriculaId,
+                            estudianteId: estudiante.id,
+                            asignaturaId: ret.asignatura.id,
+                            periodo: plan.periodo,
+                            snapshot: {
+                                asignatura: ret.asignatura.nombre,
+                                masiva: true,
+                                notas_conservadas: nRes.rows[0].total,
+                                asistencias_conservadas: aRes.rows[0].total
+                            }
+                        });
+                        reactivadas++;
+                    }
+                });
+                procesados++;
+            } catch (e) {
+                fallidos.push({
+                    estudiante_id: estudiante.id,
+                    nombre: estudiante.nombre_completo,
+                    error: e.message || 'Error al procesar estudiante'
+                });
+            }
+        }
+
+        const resumen = {
+            estudiantesProcesados: procesados,
+            nuevas,
+            reactivadas,
+            yaInscritas: plan.resumen.yaInscritas,
+            aprobadasOmitidas: plan.resumen.aprobadasOmitidas,
+            invalidas: plan.resumen.invalidas,
+            excluidosPorEstado: plan.resumen.excluidosPorEstado,
+            fallidos: fallidos.length
+        };
+        const detalles = [
+            `${nuevas} matrícula(s) nueva(s) y ${reactivadas} reactivada(s) para ${procesados} estudiante(s) en ${plan.periodo}`,
+            resumen.yaInscritas > 0 && `${resumen.yaInscritas} ya inscrita(s)`,
+            resumen.aprobadasOmitidas > 0 && `${resumen.aprobadasOmitidas} aprobada(s) omitida(s)`,
+            resumen.invalidas > 0 && `${resumen.invalidas} materia(s) inválida(s) omitida(s)`,
+            resumen.excluidosPorEstado > 0 && `${resumen.excluidosPorEstado} excluido(s) por estado`,
+            fallidos.length > 0 && `${fallidos.length} estudiante(s) con error`
+        ].filter(Boolean);
+
+        return {
+            status: 201,
+            body: {
+                success: true,
+                topeLote: MAX_ESTUDIANTES_MASIVA,
+                resumen,
+                fallidos,
+                message: detalles.join(' · ') + '.'
+            }
+        };
+    };
+
+    const promesa = ejecutar();
+    if (cacheKey) enVueloMasiva.set(cacheKey, promesa);
+    try {
+        const resultado = await promesa;
+        if (cacheKey) idempotenciaMasiva.set(cacheKey, { ts: Date.now(), payloadHash, ...resultado });
+        res.status(resultado.status).json(resultado.body);
+    } finally {
+        if (cacheKey) enVueloMasiva.delete(cacheKey);
+    }
+});
+
+// Retirar o eliminar una matrícula con motivo obligatorio (conserva notas/asistencias mediante retiro lógico)
+app.post('/api/admin/matriculas/:id/retirar', auth, rol('Administrador'), async (req, res) => {
+    const id = parseInt(req.params.id, 10) || 0;
+    const motivo = String(req.body?.motivo ?? '').trim().replace(/\s+/g, ' ');
+    if (motivo.length < 3 || motivo.length > 200) {
+        return res.status(400).json({ success: false, message: 'El motivo de retiro es obligatorio (entre 3 y 200 caracteres).' });
+    }
+    await asegurarAsistencias();
+
+    const resultado = await conTransaccion(async (cli) => {
+        const matRes = await cli.query(
+            `SELECT m.id, m.estudiante_id, m.asignatura_id, m.periodo, m.estado,
+                    a.nombre AS asignatura, u.nombre_completo AS estudiante
+             FROM matriculas m
+             JOIN asignaturas a ON a.id = m.asignatura_id
+             JOIN usuarios u ON u.id = m.estudiante_id
+             WHERE m.id = $1 FOR UPDATE OF m`,
+            [id]
+        );
+        if (!matRes.rows.length) throw httpError(404, 'Matrícula no encontrada');
+        const mat = matRes.rows[0];
+        if (mat.estado === 'retirada') {
+            throw httpError(409, `La matrícula de ${mat.asignatura} ya se encuentra retirada.`);
+        }
+        await verificarPeriodoAbierto(cli, mat.periodo);
+
+        const delRes = await cli.query(
+            `DELETE FROM matriculas m
+             WHERE m.id = $1
+               AND NOT EXISTS (SELECT 1 FROM calificaciones c WHERE c.matricula_id = m.id)
+               AND NOT EXISTS (SELECT 1 FROM asistencias a WHERE a.matricula_id = m.id)
+             RETURNING m.id`,
+            [id]
+        );
+        if (delRes.rowCount === 1) {
+            await registrarAuditoria(cli, {
+                usuarioId: req.user.id,
+                accion: 'eliminada',
+                matriculaId: null,
+                estudianteId: mat.estudiante_id,
+                asignaturaId: mat.asignatura_id,
+                periodo: mat.periodo,
+                motivo,
+                snapshot: { matricula_id: mat.id, asignatura: mat.asignatura, estudiante: mat.estudiante, notas: 0, asistencias: 0 }
+            });
+            return {
+                accion: 'eliminada',
+                notas: 0,
+                asistencias: 0,
+                message: `Matrícula de ${mat.asignatura} (${mat.periodo}) eliminada para ${mat.estudiante} (sin notas ni asistencias).`
+            };
+        }
+
+        const [notasRes, asisRes] = await Promise.all([
+            cli.query('SELECT COUNT(*)::int AS total FROM calificaciones WHERE matricula_id = $1', [id]),
+            cli.query('SELECT COUNT(*)::int AS total FROM asistencias WHERE matricula_id = $1', [id])
+        ]);
+        const notas = notasRes.rows[0].total;
+        const asistencias = asisRes.rows[0].total;
+
+        await cli.query(
+            `UPDATE matriculas SET estado = 'retirada', fecha_retiro = NOW(), motivo_retiro = $2 WHERE id = $1`,
+            [id, motivo]
+        );
+        await registrarAuditoria(cli, {
+            usuarioId: req.user.id,
+            accion: 'retirada',
+            matriculaId: id,
+            estudianteId: mat.estudiante_id,
+            asignaturaId: mat.asignatura_id,
+            periodo: mat.periodo,
+            motivo,
+            snapshot: { asignatura: mat.asignatura, estudiante: mat.estudiante, notas, asistencias }
+        });
+        return {
+            accion: 'retirada',
+            notas,
+            asistencias,
+            message: `Matrícula de ${mat.asignatura} (${mat.periodo}) marcada como retirada para ${mat.estudiante} (se conservan ${notas} nota(s) y ${asistencias} asistencia(s)).`
+        };
+    });
+
+    res.json({ success: true, ...resultado });
+});
+
+// ---------- Administración: cartera de matrículas y vigencia de cuentas ----------
+// Solo Administrador consulta cartera, controla vigencia de cuentas y registra abonos en caja.
 
 // Cartera: UNA consulta. Cada estudiante tiene cobros (un módulo por mes). Solo cuentan los módulos ya exigibles
 // (su mes empezó); saldo, días, estado de pago y alerta se calculan aquí (no se guardan).
 // Los KPIs, gráficas y filtros se arman en el navegador desde estas filas.
-app.get('/api/gerente/cartera', auth, rol('Gerente', 'Administrador', 'Secretaria'), async (req, res) => {
+app.get('/api/gerente/cartera', auth, rol('Administrador'), async (req, res) => {
     const periodo = periodoActual();
     const r = await db.query(
         `WITH hoy AS (SELECT ${HOY_SQL} AS d),
@@ -1168,7 +2010,7 @@ app.get('/api/gerente/cartera', auth, rol('Gerente', 'Administrador', 'Secretari
                     MAX(c.nota) FILTER (WHERE c.corte = 2) AS c2,
                     MAX(c.nota) FILTER (WHERE c.corte = 3) AS c3
              FROM matriculas m JOIN calificaciones c ON c.matricula_id = m.id
-             WHERE m.periodo = $1
+             WHERE m.periodo = $1 AND m.estado = 'activa'
              GROUP BY m.estudiante_id, m.id
          ),
          notas_est AS (
@@ -1261,8 +2103,8 @@ async function repartirPago(cli, estudianteId, transaccionId, monto) {
 }
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-// Secretaria / Admin: generar los módulos (un cobro por mes) de un estudiante
-app.post('/api/estudiantes/:id/modulos', auth, rol('Secretaria', 'Administrador'), async (req, res) => {
+// Admin: generar los módulos (un cobro por mes) de un estudiante
+app.post('/api/estudiantes/:id/modulos', auth, rol('Administrador'), async (req, res) => {
     const id = parseInt(req.params.id, 10);
     const b = req.body || {};
     const cantidad = parseInt(b.modulos, 10);
@@ -1300,13 +2142,13 @@ app.post('/api/estudiantes/:id/modulos', auth, rol('Secretaria', 'Administrador'
     res.json({ success: true, message: creados ? `${creados} módulo${creados === 1 ? '' : 's'} creado${creados === 1 ? '' : 's'}` : 'Esos módulos ya existían' });
 });
 
-// Estado de matrícula de un estudiante (Secretaria, Admin y Gerente)
-app.get('/api/estudiantes/:id/matricula', auth, rol('Secretaria', 'Administrador', 'Gerente'), async (req, res) => {
+// Estado de matrícula de un estudiante (Administrador)
+app.get('/api/estudiantes/:id/matricula', auth, rol('Administrador'), async (req, res) => {
     res.json({ success: true, ...(await estadoMatricula(parseInt(req.params.id, 10) || 0)) });
 });
 
-// Gerencia: historial completo de pagos por persona (matrículas + certificados, todos los estados)
-app.get('/api/gerente/personas/:id/pagos', auth, rol('Gerente', 'Administrador', 'Secretaria'), async (req, res) => {
+// Historial completo de pagos por persona (matrículas + certificados, todos los estados)
+app.get('/api/gerente/personas/:id/pagos', auth, rol('Administrador'), async (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Persona inválida');
 
@@ -1374,9 +2216,9 @@ app.get('/api/gerente/personas/:id/pagos', auth, rol('Gerente', 'Administrador',
     });
 });
 
-// Secretaria / Admin: registrar un pago recibido en secretaría (efectivo, transferencia...). Se reparte entre módulos.
+// Admin: registrar un pago recibido en secretaría (efectivo, transferencia...). Se reparte entre módulos.
 const MEDIOS_CAJA = ['Efectivo', 'Transferencia', 'Nequi', 'Consignación'];
-app.post('/api/estudiantes/:id/pagos', auth, rol('Secretaria', 'Administrador'), async (req, res) => {
+app.post('/api/estudiantes/:id/pagos', auth, rol('Administrador'), async (req, res) => {
     const id = parseInt(req.params.id, 10) || 0;
     const b = req.body || {};
     const monto = Math.round(Number(b.monto) * 100) / 100;
@@ -1427,14 +2269,14 @@ app.get('/api/matricula', auth, rol('Estudiante'), async (req, res) => {
     res.json({ success: true, ...(await estadoMatricula(req.user.id)) });
 });
 
-// Recibo de pago en PDF (se genera solo; sirve de comprobante). Lo ven el dueño, Secretaria, Admin y Gerente.
+// Recibo de pago en PDF (se genera solo; sirve de comprobante). Lo ven el dueño y el Administrador.
 app.get('/api/recibos/:id.pdf', auth, async (req, res) => {
     const t = (await db.query(
         `SELECT t.*, u.nombre_completo, u.tipo_documento, u.documento, pr.nombre AS programa, pr.tipo AS programa_tipo, rp.nombre_completo AS registrador
          FROM transacciones t JOIN usuarios u ON u.id = t.usuario_id LEFT JOIN programas pr ON pr.id = u.programa_id
          LEFT JOIN usuarios rp ON rp.id = t.registrado_por WHERE t.id = $1`, [parseInt(req.params.id, 10) || 0]
     )).rows[0];
-    const puede = t && (t.usuario_id === req.user.id || ['Secretaria', 'Administrador', 'Gerente'].includes(req.user.rol));
+    const puede = t && (t.usuario_id === req.user.id || req.user.rol === 'Administrador');
     if (!puede || !['ACCEPTED', 'ANULADO'].includes(t.estado)) throw httpError(404, 'Recibo no encontrado');
     const aplicado = (await db.query(
         `SELECT cm.concepto, a.monto FROM abonos_matricula a JOIN cartera_matriculas cm ON cm.id = a.cartera_id
@@ -1486,7 +2328,7 @@ app.get('/api/recibos/:id.pdf', auth, async (req, res) => {
 });
 
 // Vigencia de cuentas: una consulta. "Por vencer" (<= 15 días) se calcula.
-app.get('/api/gerente/cuentas', auth, rol('Gerente', 'Administrador'), async (req, res) => {
+app.get('/api/gerente/cuentas', auth, rol('Administrador'), async (req, res) => {
     const r = await db.query(
         `SELECT u.id, u.nombre_completo AS nombre, u.tipo_documento, u.documento, r.nombre AS rol,
                 COALESCE(pr.nombre, (SELECT string_agg(a.nombre, ', ' ORDER BY a.nombre) FROM asignaturas a WHERE a.docente_id = u.id)) AS detalle,
@@ -1501,7 +2343,7 @@ app.get('/api/gerente/cuentas', auth, rol('Gerente', 'Administrador'), async (re
     res.json({ success: true, yo: req.user.id, cuentas: r.rows });
 });
 
-// El Gerente (o Admin) no puede cambiar su propia cuenta ni la de un Administrador
+// El Administrador no puede cambiar su propia cuenta ni la de otro Administrador
 async function cuentaEditable(req, idParam) {
     const id = parseInt(idParam, 10);
     if (!Number.isInteger(id)) throw httpError(400, 'Cuenta inválida');
@@ -1516,7 +2358,7 @@ async function cuentaEditable(req, idParam) {
 }
 const MOTIVOS_INACTIVO = ['Fin de contrato docente', 'Semestre finalizado', 'Retiro voluntario', 'Graduado', 'Otro'];
 
-app.put('/api/gerente/cuentas/:id/estado', auth, rol('Gerente', 'Administrador'), async (req, res) => {
+app.put('/api/gerente/cuentas/:id/estado', auth, rol('Administrador'), async (req, res) => {
     const u = await cuentaEditable(req, req.params.id);
     const estado = String((req.body || {}).estado || '');
     if (estado === 'INACTIVO_RETIRADO') {
@@ -1543,7 +2385,7 @@ app.put('/api/gerente/cuentas/:id/estado', auth, rol('Gerente', 'Administrador')
 });
 
 // Renovar vigencia: +1 mes, +1 semestre (6 meses) o fecha exacta. Desde la fecha actual si aún no vence, si no desde hoy.
-app.put('/api/gerente/cuentas/:id/vigencia', auth, rol('Gerente', 'Administrador'), async (req, res) => {
+app.put('/api/gerente/cuentas/:id/vigencia', auth, rol('Administrador'), async (req, res) => {
     const u = await cuentaEditable(req, req.params.id);
     const v = String((req.body || {}).vigencia || '');
     const base = `GREATEST(COALESCE(fecha_vencimiento_acceso, ${HOY_SQL}), ${HOY_SQL})`;
@@ -1763,23 +2605,19 @@ async function elegibilidadCertificado(usuarioId) {
     const [mallaRes, notasRes] = await Promise.all([
         db.query(`SELECT asignatura_id FROM programa_asignaturas WHERE programa_id = $1`, [u.programa_id]),
         db.query(
-            `SELECT m.asignatura_id, m.id AS matricula_id,
+            `SELECT m.asignatura_id, m.id AS matricula_id, m.periodo, m.estado,
                     MAX(CASE WHEN c.corte = 1 THEN c.nota END) AS c1,
                     MAX(CASE WHEN c.corte = 2 THEN c.nota END) AS c2,
                     MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
              FROM matriculas m LEFT JOIN calificaciones c ON c.matricula_id = m.id
-             WHERE m.estudiante_id = $1 GROUP BY m.asignatura_id, m.id`,
+             WHERE m.estudiante_id = $1 AND m.estado = 'activa'
+             GROUP BY m.asignatura_id, m.id, m.periodo, m.estado`,
             [usuarioId]
         )
     ]);
 
     const mallaIds = new Set(mallaRes.rows.map((r) => r.asignatura_id));
-    const aprobadasIds = new Set();
-    notasRes.rows.forEach((row) => {
-        if (mallaIds.has(row.asignatura_id) && resumenNotas(row.c1, row.c2, row.c3).estado === 'Aprobado') {
-            aprobadasIds.add(row.asignatura_id);
-        }
-    });
+    const { aprobadasIds } = evaluarHistorialAsignaturas(notasRes.rows.filter((row) => mallaIds.has(row.asignatura_id)));
 
     const totalMalla = mallaIds.size;
     const aprobadas = esGraduado ? totalMalla : aprobadasIds.size;
@@ -1966,7 +2804,8 @@ app.get('/api/certificados/:codigo/pdf', auth, async (req, res) => {
                 MAX(CASE WHEN c.corte = 3 THEN c.nota END) AS c3
          FROM matriculas m JOIN asignaturas a ON a.id = m.asignatura_id
          LEFT JOIN calificaciones c ON c.matricula_id = m.id
-         WHERE m.estudiante_id = $1 GROUP BY a.nombre, m.periodo ORDER BY m.periodo DESC, a.nombre`,
+         WHERE m.estudiante_id = $1 AND m.estado = 'activa'
+         GROUP BY a.nombre, m.periodo ORDER BY m.periodo DESC, a.nombre`,
         [cert.usuario_id]
     );
     const periodos = [...new Set(n.rows.map((row) => row.periodo))].join(', ') || periodoActual();

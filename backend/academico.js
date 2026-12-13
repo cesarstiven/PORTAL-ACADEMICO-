@@ -22,4 +22,33 @@ function resumenNotas(c1, c2, c3) {
     return { notas, acumulado, completa, estado };
 }
 
-module.exports = { NOTA_MINIMA, PESOS, num, periodoActual, resumenNotas };
+function estaAprobada(c1, c2, c3) {
+    return resumenNotas(c1, c2, c3).estado === 'Aprobado';
+}
+
+// Consolida el historial por asignatura ignorando matrículas retiradas.
+// Prioridad: Aprobado > En curso > Reprobado.
+function evaluarHistorialAsignaturas(filas) {
+    const prioridad = { Aprobado: 3, 'En curso': 2, Reprobado: 1 };
+    const historial = {};
+    const aprobadasIds = new Set();
+
+    for (const row of filas || []) {
+        if (row.estado === 'retirada') continue;
+        const info = resumenNotas(row.c1, row.c2, row.c3);
+        const previo = historial[row.asignatura_id];
+        if (!previo || prioridad[info.estado] > prioridad[previo.estado]) {
+            historial[row.asignatura_id] = {
+                estado: info.estado,
+                definitiva: info.completa ? info.acumulado : null,
+                acumulado: info.acumulado,
+                periodo: row.periodo || null
+            };
+        }
+        if (info.estado === 'Aprobado') aprobadasIds.add(row.asignatura_id);
+    }
+
+    return { historial, aprobadasIds };
+}
+
+module.exports = { NOTA_MINIMA, PESOS, num, periodoActual, resumenNotas, estaAprobada, evaluarHistorialAsignaturas };

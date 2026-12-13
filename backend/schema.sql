@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS matriculas (
 
 CREATE TABLE IF NOT EXISTS calificaciones (
     id SERIAL PRIMARY KEY,
-    matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE CASCADE,
+    matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE RESTRICT,
     corte SMALLINT NOT NULL CHECK (corte BETWEEN 1 AND 3),
     nota NUMERIC(3,2) NOT NULL CHECK (nota BETWEEN 0 AND 5),
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -121,9 +121,12 @@ ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS documento VARCHAR(20);
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telefono VARCHAR(20);
 CREATE UNIQUE INDEX IF NOT EXISTS usuarios_documento_unico ON usuarios (documento) WHERE documento IS NOT NULL;
 
--- ---------- Gerencia: roles, datos para análisis, vigencia de cuentas y cartera de matrículas ----------
--- Gerente: solo consulta (cartera, rendimiento) y controla la vigencia de cuentas. Secretaria: registra abonos de matrícula.
-INSERT INTO roles (nombre) VALUES ('Gerente'), ('Secretaria') ON CONFLICT DO NOTHING;
+-- ---------- Administración: datos para análisis, vigencia de cuentas y cartera de matrículas ----------
+-- El sistema maneja únicamente 3 roles: Estudiante, Docente y Administrador (cartera, pagos en caja y vigencia de cuentas).
+UPDATE usuarios
+SET rol_id = (SELECT id FROM roles WHERE nombre = 'Administrador')
+WHERE rol_id IN (SELECT id FROM roles WHERE nombre IN ('Gerente', 'Secretaria'));
+DELETE FROM roles WHERE nombre IN ('Gerente', 'Secretaria');
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS municipio VARCHAR(40);
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS jornada VARCHAR(10);
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS estado_academico VARCHAR(20) NOT NULL DEFAULT 'ACTIVO';
@@ -162,7 +165,7 @@ CREATE TABLE IF NOT EXISTS cartera_matriculas (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (estudiante_id, periodo)
 );
--- Cada abono queda registrado con quién lo hizo (trazabilidad). Solo Secretaria y Administrador los crean.
+-- Cada abono queda registrado con quién lo hizo (trazabilidad). Solo Administrador los crea.
 CREATE TABLE IF NOT EXISTS abonos_matricula (
     id SERIAL PRIMARY KEY,
     cartera_id INT NOT NULL REFERENCES cartera_matriculas(id) ON DELETE CASCADE,
@@ -338,7 +341,7 @@ DROP TABLE malla_cepdeco;
 -- Asistencia semanal por matrícula (formato GA - F006: Sem 1 a Sem 4)
 CREATE TABLE IF NOT EXISTS asistencias (
     id SERIAL PRIMARY KEY,
-    matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE CASCADE,
+    matricula_id INT NOT NULL REFERENCES matriculas(id) ON DELETE RESTRICT,
     semana SMALLINT NOT NULL CHECK (semana BETWEEN 1 AND 4),
     estado VARCHAR(10) NOT NULL CHECK (estado IN ('ASISTIO', 'FALTA', 'EXCUSA')),
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -346,6 +349,84 @@ CREATE TABLE IF NOT EXISTS asistencias (
 );
 CREATE INDEX IF NOT EXISTS asistencias_matricula_idx ON asistencias (matricula_id);
 ALTER TABLE public.asistencias ENABLE ROW LEVEL SECURITY;
+
+-- ---------- Endurecimiento de matrículas, periodos y auditoría ----------
+ALTER TABLE matriculas ADD COLUMN IF NOT EXISTS estado VARCHAR(12) NOT NULL DEFAULT 'activa';
+ALTER TABLE matriculas ADD COLUMN IF NOT EXISTS fecha_retiro TIMESTAMPTZ;
+ALTER TABLE matriculas ADD COLUMN IF NOT EXISTS motivo_retiro VARCHAR(200);
+DO $$
+DECLARE fk_name TEXT;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'matriculas_estado_valido') THEN
+        ALTER TABLE matriculas ADD CONSTRAINT matriculas_estado_valido CHECK (estado IN ('activa', 'retirada'));
+    END IF;
+    FOR fk_name IN
+        SELECT c.conname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+        WHERE c.contype = 'f' AND t.relname = 'calificaciones' AND a.attname = 'matricula_id'
+    LOOP
+        EXECUTE format('ALTER TABLE calificaciones DROP CONSTRAINT %I', fk_name);
+    END LOOP;
+    ALTER TABLE calificaciones ADD CONSTRAINT calificaciones_matricula_id_fkey
+        FOREIGN KEY (matricula_id) REFERENCES matriculas(id) ON DELETE RESTRICT;
+    FOR fk_name IN
+        SELECT c.conname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+        WHERE c.contype = 'f' AND t.relname = 'asistencias' AND a.attname = 'matricula_id'
+    LOOP
+        EXECUTE format('ALTER TABLE asistencias DROP CONSTRAINT %I', fk_name);
+    END LOOP;
+    ALTER TABLE asistencias ADD CONSTRAINT asistencias_matricula_id_fkey
+        FOREIGN KEY (matricula_id) REFERENCES matriculas(id) ON DELETE RESTRICT;
+END $$;
+CREATE INDEX IF NOT EXISTS matriculas_activas_est_periodo_idx ON matriculas (estudiante_id, periodo) WHERE estado = 'activa';
+CREATE INDEX IF NOT EXISTS matriculas_activas_asig_idx ON matriculas (asignatura_id) WHERE estado = 'activa';
+
+CREATE TABLE IF NOT EXISTS periodos (
+    codigo VARCHAR(7) PRIMARY KEY CHECK (codigo ~ '^[0-9]{4}-[AB]$'),
+    estado VARCHAR(10) NOT NULL DEFAULT 'abierto' CHECK (estado IN ('abierto', 'cerrado')),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    cerrado_en TIMESTAMPTZ
+);
+DO $$
+DECLARE v_actual VARCHAR(7);
+BEGIN
+    v_actual := TO_CHAR(NOW() AT TIME ZONE 'America/Bogota', 'YYYY') ||
+        CASE WHEN EXTRACT(MONTH FROM NOW() AT TIME ZONE 'America/Bogota') <= 6 THEN '-A' ELSE '-B' END;
+    INSERT INTO periodos (codigo, estado, cerrado_en)
+    SELECT DISTINCT m.periodo,
+           CASE WHEN m.periodo >= v_actual THEN 'abierto' ELSE 'cerrado' END,
+           CASE WHEN m.periodo < v_actual THEN NOW() ELSE NULL END
+    FROM matriculas m
+    ON CONFLICT (codigo) DO NOTHING;
+    INSERT INTO periodos (codigo, estado, cerrado_en)
+    VALUES (v_actual, 'abierto', NULL)
+    ON CONFLICT (codigo) DO UPDATE SET estado = 'abierto', cerrado_en = NULL;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'matriculas_periodo_fkey') THEN
+        ALTER TABLE matriculas
+            ADD CONSTRAINT matriculas_periodo_fkey
+            FOREIGN KEY (periodo) REFERENCES periodos(codigo) ON UPDATE CASCADE ON DELETE RESTRICT;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS auditoria_matriculas (
+    id BIGSERIAL PRIMARY KEY,
+    usuario_id INT REFERENCES usuarios(id) ON DELETE SET NULL,
+    accion VARCHAR(30) NOT NULL CHECK (accion IN (
+        'matriculada', 'reactivada', 'retirada', 'eliminada',
+        'cambio_programa', 'periodo_creado', 'periodo_abierto', 'periodo_cerrado'
+    )),
+    matricula_id INT REFERENCES matriculas(id) ON DELETE SET NULL,
+    estudiante_id INT REFERENCES usuarios(id) ON DELETE SET NULL,
+    asignatura_id INT REFERENCES asignaturas(id) ON DELETE SET NULL,
+    periodo VARCHAR(7),
+    motivo VARCHAR(200),
+    snapshot JSONB,
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS auditoria_matriculas_est_idx ON auditoria_matriculas (estudiante_id, creado_en DESC);
+CREATE INDEX IF NOT EXISTS auditoria_matriculas_mat_idx ON auditoria_matriculas (matricula_id);
+CREATE INDEX IF NOT EXISTS auditoria_matriculas_per_idx ON auditoria_matriculas (periodo);
 
 -- ---------- Seguridad: cerrar la API pública de Supabase ----------
 -- El portal entra solo por el servidor (rol postgres, dueño de las tablas, que no se ve afectado por RLS).

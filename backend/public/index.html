@@ -137,12 +137,14 @@
         .btn[disabled] { opacity: 0.6; cursor: progress; }
         .btn-primary { background: var(--azul); color: #fff; }
         .btn-secondary { background: var(--superficie); color: var(--azul); border-color: #c5cfe3; }
+        .btn-danger { background: var(--rojo); color: #fff; }
         .btn-ghost { background: transparent; color: #fff; border-color: rgba(255,255,255,0.4); min-height: 34px; padding: 4px 14px; }
         .btn-sm { min-height: 32px; padding: 4px 12px; font-size: 0.875rem; }
         .btn-block { width: 100%; }
         @media (hover: hover) and (pointer: fine) {
             .btn-primary:hover:not([disabled]) { background: var(--azul-hover); }
             .btn-secondary:hover:not([disabled]) { background: var(--azul-tinte); border-color: #a9b8d8; }
+            .btn-danger:hover:not([disabled]) { background: #b42217; }
             .btn-ghost:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.7); }
             .nav-btn:hover:not(.active), .nav-grupo:hover { background: var(--fondo); color: var(--tinta); }
             table.data-table tbody tr:hover td { background: var(--fondo); }
@@ -745,6 +747,8 @@
         .dialogo { margin: auto; border: none; border-radius: 14px; padding: 24px; width: min(640px, calc(100% - 32px)); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25); }
         .dialogo::backdrop { background: rgba(10, 20, 52, 0.45); }
         .dialogo h3 { margin: 0 0 4px; }
+        .dialogo.peligro { border-top: 4px solid var(--rojo); }
+        .dialogo.peligro h3 { color: var(--rojo); }
         .lista-legal { margin: 0 0 20px; padding-left: 20px; line-height: 1.9; }
         .check-legal { display: flex; gap: 10px; align-items: flex-start; max-width: 640px; line-height: 1.5; cursor: pointer; }
         .check-legal input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--azul, #0b3d91); }
@@ -824,7 +828,8 @@
         .chip { min-height: 32px; padding: 4px 12px; border: 1px solid #c5cfe3; border-radius: 999px; background: var(--superficie); color: var(--tinta-2); font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
         .chip[aria-pressed="true"] { background: var(--azul); border-color: var(--azul); color: #fff; }
         .filtros-ger .campo { flex: 1 1 140px; }
-        .check-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-size: 0.875rem; font-weight: 600; color: var(--tinta-2); }
+        .check-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 0.875rem; font-weight: 600; color: var(--tinta-2); cursor: pointer; }
+        .check-chip input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: none; accent-color: var(--azul); cursor: pointer; }
         .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 20px; }
         .kpi { padding: 16px; border: 1px solid var(--linea); border-radius: 14px; background: var(--superficie); }
         .kpi small { display: block; color: var(--tinta-3); font-size: 0.8125rem; font-weight: 600; }
@@ -847,6 +852,39 @@
         .acciones-fila input[type="date"] { min-height: 32px; padding: 2px 6px; font-size: 0.8125rem; width: auto; }
         .aviso-grande { display: block; margin: 4px 0 12px; padding: 14px 16px; border-left: 4px solid var(--coral); border-radius: 8px; background: var(--coral-fondo); color: var(--coral); font-size: 1.125rem; font-weight: 700; line-height: 1.35; }
         .resumen-abono { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 12px; }
+
+        /* --- Matrículas académicas (panel contextual, malla y matrícula masiva) --- */
+        .mat-alerta { margin-top: 12px; padding: 10px 14px; border-radius: var(--radio); border-left: 4px solid var(--amarillo); background: var(--aviso-fondo); color: var(--aviso-tinta); font-size: 0.9375rem; font-weight: 600; }
+        .mat-alerta.peligro { border-left-color: var(--rojo); background: var(--error-fondo); color: var(--error-tinta); }
+        .mat-barra-progreso { width: 100%; height: 6px; margin-top: 8px; border-radius: 999px; background: var(--gris-fondo); overflow: hidden; }
+        .mat-barra-progreso i { display: block; height: 100%; background: var(--azul); transition: width 250ms var(--ease-out); }
+        .malla-grupo { margin-top: 16px; padding: 14px; border: 1px solid var(--linea); border-radius: var(--radio); background: #fafbfd; }
+        .malla-grupo-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+        .malla-grupo-cab strong { color: var(--azul-oscuro); font-size: 0.9375rem; }
+        .malla-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 10px; }
+        .malla-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--superficie); cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+        .malla-item input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin-top: 2px; flex: none; accent-color: var(--azul); cursor: pointer; }
+        .malla-item-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+        .malla-item-nombre { font-size: 0.9375rem; font-weight: 600; color: var(--tinta); line-height: 1.3; }
+        .malla-item-meta { font-size: 0.8125rem; color: var(--tinta-3); }
+        .malla-item.seleccionada { border-color: var(--azul); background: var(--azul-tinte); }
+        .malla-item.reprobada { border-color: #eab3ae; background: #fff9f8; }
+        .malla-item.retirada-per { border-color: var(--amarillo); background: #fffdf2; }
+        .malla-item.aprobada { opacity: 0.78; background: #f8fbf9; }
+        .malla-item.inscrita { opacity: 0.75; background: #f3f6fc; cursor: default; }
+        .malla-item.inscrita input { cursor: default; }
+        .combo-wrap { position: relative; }
+        .combo-lista { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: 280px; overflow-y: auto; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--superficie); box-shadow: 0 12px 28px rgba(20, 41, 95, 0.16); }
+        .combo-opcion { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 10px 14px; border: none; border-bottom: 1px solid var(--linea); background: transparent; text-align: left; font: inherit; cursor: pointer; color: var(--tinta); }
+        .combo-opcion:last-child { border-bottom: none; }
+        .combo-opcion:hover, .combo-opcion.activo { background: var(--azul-tinte); }
+        .dryrun-box { margin-top: 14px; padding: 14px; border: 1px solid #c5cfe3; border-radius: var(--radio); background: #f8faff; }
+        .masiva-lista { max-height: 320px; overflow-y: auto; margin-top: 10px; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--superficie); }
+        .masiva-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--linea); cursor: pointer; }
+        .masiva-item:last-child { border-bottom: none; }
+        .masiva-item:hover { background: var(--fondo); }
+        .masiva-item-izq { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .masiva-item-izq input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: none; accent-color: var(--azul); }
 
         /* --- Aviso flotante: vidrio oscuro con barra luminosa del color del resultado --- */
         .toast {
@@ -1238,7 +1276,7 @@
                         <label class="campo"><span>Teléfono</span><input id="nu-tel" type="tel" autocomplete="off"></label>
                         <label class="campo"><span>Clave temporal (mín. 8)</span><input id="nu-pass" type="password" autocomplete="new-password"></label>
                         <label class="campo campo-corto"><span>Rol</span>
-                            <select id="nu-rol"><option>Estudiante</option><option>Docente</option><option>Secretaria</option><option>Gerente</option><option>Administrador</option></select>
+                            <select id="nu-rol"><option>Estudiante</option><option>Docente</option><option>Administrador</option></select>
                         </label>
                         <label class="campo campo-ancho"><span>Programa (solo estudiantes)</span><select id="nu-programa"></select></label>
                         <label class="campo"><span>Municipio de origen (estudiantes)</span><select id="nu-municipio"><option value="">Sin registrar</option><option>Agustín Codazzi</option><option>Becerril</option><option>La Paz</option><option>Manaure</option><option>San Diego</option><option>Valledupar</option></select></label>
@@ -1415,18 +1453,137 @@
                 </form>
             </dialog>
 
+            <!-- Retirar matrícula con motivo obligatorio -->
+            <dialog id="dlg-retirar" class="dialogo" aria-labelledby="rt-titulo">
+                <form onsubmit="event.preventDefault(); confirmarRetiroMatricula($('rt-confirmar'));">
+                    <h3 id="rt-titulo">Retirar matrícula</h3>
+                    <p id="rt-info" style="margin: 8px 0 14px;"></p>
+                    <label class="campo">
+                        <span>Motivo del retiro (obligatorio, 3 a 200 caracteres)</span>
+                        <input id="rt-motivo" type="text" minlength="3" maxlength="200" required autocomplete="off" placeholder="Ej. Error de inscripción o cambio de jornada">
+                    </label>
+                    <div class="barra-acciones" style="margin-top: 16px;">
+                        <button type="submit" class="btn btn-danger" id="rt-confirmar">Confirmar retiro</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="$('dlg-retirar').close()">Cancelar</button>
+                    </div>
+                </form>
+            </dialog>
+
             <!-- Administración: matrículas -->
             <div id="sec-adm-matriculas" class="section-view">
                 <h2>Matrículas</h2>
-                <p class="section-subtitle">Al elegir un curso, el estudiante queda inscrito en ese programa y en las asignaturas del semestre (o mes) que elijas, o solo en una asignatura.</p>
-                <div class="form-row">
-                    <label class="campo"><span>Buscar estudiante</span><input id="nm-buscar" type="search" placeholder="Nombre, cédula o usuario" autocomplete="off" oninput="filtrarEstudiantes('nm-buscar', 'nm-est', cursoDelEstudiante)"></label>
-                    <label class="campo campo-ancho"><span>Estudiante</span><select id="nm-est" onchange="cursoDelEstudiante()"></select></label>
-                    <label class="campo campo-ancho"><span>Curso</span><select id="nm-curso" onchange="filtrarAsignaturas()"></select></label>
-                    <label class="campo campo-corto" id="nm-nivel-campo" hidden><span id="nm-nivel-txt">Semestre</span><select id="nm-nivel"></select></label>
-                    <label class="campo campo-ancho"><span>Asignatura</span><select id="nm-asig"></select></label>
-                    <label class="campo campo-corto"><span>Periodo</span><input id="nm-periodo" placeholder="2026-B"></label>
-                    <button class="btn btn-primary" onclick="matricular(this)">Matricular</button>
+                <p class="section-subtitle">Consulta el historial y avance del estudiante, marca varias asignaturas de su malla, retira matrículas con trazabilidad, gestiona periodos o matricula un grupo completo.</p>
+                <div class="chips" id="nm-modos" role="tablist" aria-label="Modo de matrícula">
+                    <button type="button" class="chip" data-modo="individual" aria-pressed="true" onclick="cambiarModoMatricula('individual')">Matrícula individual</button>
+                    <button type="button" class="chip" data-modo="masiva" aria-pressed="false" onclick="cambiarModoMatricula('masiva')">Matrícula masiva</button>
+                    <button type="button" class="chip" data-modo="periodos" aria-pressed="false" onclick="cambiarModoMatricula('periodos')">Periodos</button>
+                </div>
+                <div id="nm-aviso-periodo" class="mat-alerta" hidden></div>
+
+                <!-- Vista individual -->
+                <div id="nm-vista-individual">
+                    <section class="bloque">
+                        <div class="form-row">
+                            <div class="campo campo-ancho combo-wrap">
+                                <span>Estudiante (busca por nombre, cédula o usuario)</span>
+                                <input id="nm-est-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="nm-est-lista" placeholder="Escribe para buscar o selecciona un estudiante..." autocomplete="off"
+                                    onfocus="abrirComboEstudiantes()" oninput="filtrarComboEstudiantes()" onkeydown="teclaComboEstudiantes(event)">
+                                <input type="hidden" id="nm-est">
+                                <div id="nm-est-lista" class="combo-lista" role="listbox" hidden></div>
+                            </div>
+                            <label class="campo campo-corto"><span>Periodo</span><select id="nm-periodo" onchange="alCambiarPeriodoIndividual()"></select></label>
+                        </div>
+                        <div id="nm-contexto" class="kpis" hidden></div>
+                        <div id="nm-alerta-estado" class="mat-alerta" hidden></div>
+                    </section>
+
+                    <section class="bloque">
+                        <h3>Inscribir asignaturas</h3>
+                        <p class="texto-sec">Las materias aprobadas se muestran con su definitiva, las reprobadas quedan resaltadas y las retiradas en el periodo pueden reactivarse conservando notas.</p>
+                        <div class="form-row">
+                            <label class="campo campo-ancho"><span>Curso / Programa de la malla</span><select id="nm-curso" onchange="renderMallaMatricula()"></select></label>
+                        </div>
+                        <div id="nm-aviso-cambio-curso" class="mat-alerta" hidden></div>
+                        <div class="barra-acciones" style="margin-top: 12px;">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="marcarReprobadas()">Marcar reprobadas</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="limpiarSeleccionMalla()">Limpiar selección</button>
+                            <button type="button" class="btn btn-primary" id="nm-btn-matricular" onclick="matricularSeleccionadas(this)">Matricular seleccionadas (0)</button>
+                        </div>
+                        <div id="nm-malla" style="margin-top: 12px;"></div>
+                    </section>
+
+                    <section class="bloque">
+                        <h3>Carga matriculada en <span id="nm-carga-periodo">-</span></h3>
+                        <p class="texto-sec">Sin notas ni asistencias la matrícula se elimina; con registros se retira lógicamente conservando notas y asistencias.</p>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead><tr><th>Asignatura</th><th>Nivel</th><th>Docente</th><th class="num">Notas</th><th class="num">Asistencias</th><th><span class="sr-only">Acción</span></th></tr></thead>
+                                <tbody id="nm-carga"></tbody>
+                            </table>
+                        </div>
+                    </section>
+                </div>
+
+                <!-- Vista masiva -->
+                <div id="nm-vista-masiva" hidden>
+                    <section class="bloque">
+                        <h3>1. Curso, bloque y periodo</h3>
+                        <div class="form-row">
+                            <label class="campo campo-ancho"><span>Curso / Programa</span><select id="nmm-curso" onchange="actualizarNivelesMasiva()"></select></label>
+                            <label class="campo campo-corto"><span id="nmm-nivel-txt">Semestre</span><select id="nmm-nivel" onchange="renderMasivaMaterias(); ocultarDryRun();"></select></label>
+                            <label class="campo campo-corto"><span>Periodo</span><select id="nmm-periodo" onchange="renderMasivaEstudiantes(); ocultarDryRun();"></select></label>
+                        </div>
+                        <label class="check-chip" style="margin-top: 8px;">
+                            <input type="checkbox" id="nmm-omitir-aprobadas" checked onchange="ocultarDryRun()">
+                            <span>Omitir automáticamente materias que cada estudiante ya haya aprobado</span>
+                        </label>
+                        <div id="nmm-materias" style="margin-top: 12px;"></div>
+                    </section>
+
+                    <section class="bloque">
+                        <h3>2. Estudiantes activos a matricular</h3>
+                        <p id="nmm-excluidos" class="texto-sec"></p>
+                        <div class="form-row">
+                            <label class="campo campo-ancho"><span>Buscar estudiante</span><input id="nmm-buscar" type="search" placeholder="Nombre, cédula o usuario" autocomplete="off" oninput="renderMasivaEstudiantes()"></label>
+                            <label class="campo campo-corto"><span>Filtrar por nivel</span><select id="nmm-filtro-nivel" onchange="renderMasivaEstudiantes()"></select></label>
+                        </div>
+                        <div class="chips" id="nmm-filtros" style="margin-top: 10px;" role="group" aria-label="Filtrar estudiantes masiva">
+                            <button type="button" class="chip" data-filtro="todos" aria-pressed="true" onclick="cambiarFiltroMasiva(this)">Todos los activos</button>
+                            <button type="button" class="chip" data-filtro="curso" aria-pressed="false" onclick="cambiarFiltroMasiva(this)">Solo del curso elegido</button>
+                            <button type="button" class="chip" data-filtro="sin_carga" aria-pressed="false" onclick="cambiarFiltroMasiva(this)">Sin carga en el periodo</button>
+                            <button type="button" class="chip" id="nmm-chip-sin-prog" data-filtro="sin_programa" aria-pressed="false" onclick="cambiarFiltroMasiva(this)">Sin programa (0)</button>
+                        </div>
+                        <div class="barra-acciones" style="margin-top: 12px;">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="marcarVisiblesMasiva(true)">Marcar visibles</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="marcarVisiblesMasiva(false)">Desmarcar todos</button>
+                            <button type="button" class="btn btn-secondary" id="nmm-btn-preview" onclick="previsualizarMasiva(this)">Previsualizar lote</button>
+                            <button type="button" class="btn btn-primary" id="nmm-btn-matricular" onclick="matricularMasiva(this)">Matricular 0 estudiantes</button>
+                        </div>
+                        <div id="nmm-dryrun" class="dryrun-box" hidden></div>
+                        <div id="nmm-estudiantes" class="masiva-lista"></div>
+                    </section>
+                </div>
+
+                <!-- Vista periodos -->
+                <div id="nm-vista-periodos" hidden>
+                    <section class="bloque">
+                        <h3>Crear periodo académico</h3>
+                        <p class="texto-sec">Solo se permite matricular o retirar asignaturas en periodos en estado <strong>abierto</strong>.</p>
+                        <div class="form-row">
+                            <label class="campo campo-corto"><span>Código</span><input id="np-codigo" placeholder="2027-A" maxlength="7" autocomplete="off"></label>
+                            <label class="campo campo-corto"><span>Estado inicial</span><select id="np-estado"><option value="abierto">Abierto</option><option value="cerrado">Cerrado</option></select></label>
+                            <button type="button" class="btn btn-primary" onclick="crearPeriodo(this)">Crear periodo</button>
+                        </div>
+                    </section>
+                    <section class="bloque">
+                        <h3>Catálogo de periodos</h3>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead><tr><th>Periodo</th><th>Estado</th><th class="num">Matrículas activas</th><th><span class="sr-only">Acción</span></th></tr></thead>
+                                <tbody id="np-tabla"></tbody>
+                            </table>
+                        </div>
+                    </section>
                 </div>
             </div>
 
@@ -1479,7 +1636,7 @@
                 <h2>Vigencia de cuentas y continuidad</h2>
                 <p class="section-subtitle">Quién sigue activo en CEPDECO y hasta cuándo. Una cuenta vencida o inactiva no puede entrar al portal. Las cuentas de Administrador y la tuya no se cambian desde aquí.</p>
                 <div class="filtros-ger">
-                    <label class="campo"><span>Rol</span><select id="cu-rol" onchange="renderCuentas()"><option value="">Todos</option><option value="Docente">Docentes</option><option value="Estudiante">Estudiantes</option><option value="Administrativo">Administrativos</option></select></label>
+                    <label class="campo"><span>Rol</span><select id="cu-rol" onchange="renderCuentas()"><option value="">Todos</option><option value="Docente">Docentes</option><option value="Estudiante">Estudiantes</option><option value="Administrador">Administradores</option></select></label>
                     <label class="campo"><span>Estado</span><select id="cu-estado" onchange="renderCuentas()"><option value="">Todos</option><option value="ACTIVO">Activo</option><option value="POR_VENCER">Por vencer (≤ 15 días)</option><option value="INACTIVO_RETIRADO">Inactivo / Ya no continúa</option></select></label>
                     <label class="campo"><span>Buscar</span><input id="cu-buscar" type="search" placeholder="Nombre o documento" autocomplete="off" oninput="renderCuentas()"></label>
                 </div>
@@ -1641,7 +1798,12 @@ async function api(url, opts = {}) {
     });
     if (res.status === 401 && token) { logout(); throw new Error('Tu sesión expiró, inicia sesión de nuevo'); }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || 'Error en la solicitud');
+    if (!res.ok) {
+        const err = new Error(data.message || 'Error en la solicitud');
+        err.status = res.status;
+        err.data = data;
+        throw err;
+    }
     return data;
 }
 
@@ -1742,26 +1904,14 @@ const MENU = {
         DATOS_PERSONALES,
         { grupo: 'Gestión académica', icono: 'academica', items: [['docente', 'Registrar notas'], ['adm-matriculas', 'Matrículas'], ['adm-cursos', 'Cursos y asignaturas']] },
         { grupo: 'Administración', icono: 'admin', items: [['adm-usuarios', 'Usuarios'], ['abonos', 'Pagos de matrícula']] },
-        { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-pagos', 'Historial de pagos'], ['ger-cuentas', 'Vigencia de cuentas']] }
-    ],
-    Gerente: [
-        { key: 'inicio', label: 'Inicio' },
-        DATOS_PERSONALES,
-        { grupo: 'Gerencia', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-pagos', 'Historial de pagos'], ['ger-cuentas', 'Vigencia de cuentas']] }
-    ],
-    Secretaria: [
-        { key: 'inicio', label: 'Inicio' },
-        DATOS_PERSONALES,
-        { grupo: 'Secretaría académica', icono: 'financiera', items: [['abonos', 'Pagos de matrícula']] }
+        { grupo: 'Cartera y cuentas', icono: 'financiera', items: [['ger-cartera', 'Inteligencia y cartera'], ['ger-pagos', 'Historial de pagos'], ['ger-cuentas', 'Vigencia de cuentas']] }
     ]
 };
 // Atajos que aparecen en el Inicio de cada rol: [sección, texto, ícono]
 const ACCESOS = {
     Estudiante: [['notas', 'Mis calificaciones', 'academica'], ['certificados', 'Generar certificado', 'tramites'], ['pagos', 'Pagar en línea', 'financiera']],
     Docente: [['docente', 'Registrar notas', 'academica'], ['datos', 'Mis datos', 'persona']],
-    Administrador: [['adm-matriculas', 'Matricular estudiante', 'academica'], ['adm-usuarios', 'Crear usuario', 'admin'], ['docente', 'Registrar notas', 'academica']],
-    Gerente: [['ger-cartera', 'Inteligencia y cartera', 'financiera'], ['ger-pagos', 'Historial de pagos', 'financiera'], ['ger-cuentas', 'Vigencia de cuentas', 'admin']],
-    Secretaria: [['abonos', 'Registrar pago de matrícula', 'financiera']]
+    Administrador: [['adm-matriculas', 'Matricular estudiante', 'academica'], ['adm-usuarios', 'Crear usuario', 'admin'], ['abonos', 'Pagos de matrícula', 'financiera'], ['ger-cartera', 'Inteligencia y cartera', 'financiera']]
 };
 
 function botonNav(key, label, conIcono) {
@@ -2359,44 +2509,753 @@ async function confirmarPago() {
 const opt = (list, label) => list.map((x) => `<option value="${x.id}">${esc(label(x))}</option>`).join('');
 const nombreCurso = (p) => (p.tipo === 'CURSO' ? p.nombre : `Técnico Laboral en ${p.nombre}`);
 let admData = { usuarios: [], asignaturas: [], programas: [] };
+let admPeriodos = [];
+let admPeriodoAviso = null;
+let admEstudiantes = [];
+let nmContexto = null;
+let nmCargandoId = 0;
+let retirandoMatriculaId = null;
+let comboFiltrados = [];
+let comboIndice = -1;
+let nmmFiltro = 'todos';
+let nmmEstSeleccionados = new Set();
 
-// Al escoger estudiante se propone su curso actual
-function cursoDelEstudiante() {
-    const u = admData.usuarios.find((x) => String(x.id) === $('nm-est').value);
-    $('nm-curso').value = u && u.programa_id ? String(u.programa_id) : '';
-    filtrarAsignaturas();
-}
+const periodoEstaAbierto = (codigo) => admPeriodos.some((p) => p.codigo === codigo && p.estado === 'abierto');
 
-// Con curso: sus asignaturas + las generales, y la opción de matricular todas
-function filtrarAsignaturas() {
-    const curso = $('nm-curso').value;
-    const p = admData.programas.find((x) => String(x.id) === curso);
-    const lista = admData.asignaturas.filter((a) => !curso || a.programas.some((x) => String(x.id) === curso));
-    $('nm-asig').innerHTML = (curso ? `<option value="">Todas las del ${p.unidad === 'mes' ? 'mes' : 'semestre'} elegido</option>` : '') + opt(lista, (a) => a.nombre);
-    // Semestre (técnicos: 1 a 3) o mes (Belleza: 1 a 10) para matricular el bloque completo
-    const maxNivel = p ? Math.max(1, ...admData.asignaturas.flatMap((a) => a.programas.filter((x) => x.id === p.id).map((x) => x.nivel))) : 0;
-    $('nm-nivel-campo').hidden = !p;
-    if (p) {
-        $('nm-nivel-txt').textContent = p.unidad === 'mes' ? 'Mes' : 'Semestre';
-        $('nm-nivel').innerHTML = Array.from({ length: maxNivel }, (_, i) => `<option value="${i + 1}">${nivelTexto(p, i + 1)}</option>`).join('');
+function actualizarAvisoPeriodo() {
+    const aviso = $('nm-aviso-periodo');
+    if (!aviso) return;
+    const per = $('nm-periodo')?.value;
+    const obj = admPeriodos.find((p) => p.codigo === per);
+    if (admPeriodoAviso) {
+        aviso.textContent = admPeriodoAviso;
+        aviso.hidden = false;
+    } else if (obj && obj.estado === 'cerrado') {
+        aviso.textContent = `El periodo ${obj.codigo} está cerrado. No se pueden inscribir ni retirar asignaturas (puedes abrirlo o cambiar de periodo en la pestaña Periodos).`;
+        aviso.hidden = false;
+    } else if (!admPeriodos.length) {
+        aviso.textContent = 'No hay periodos registrados. Crea uno en la pestaña Periodos para empezar a matricular.';
+        aviso.hidden = false;
+    } else {
+        aviso.hidden = true;
     }
 }
 
+function poblarPeriodosDesdeApi(periodoActual) {
+    const abiertoDef = admPeriodos.find((p) => p.codigo === periodoActual && p.estado === 'abierto')?.codigo
+        || admPeriodos.find((p) => p.estado === 'abierto')?.codigo
+        || admPeriodos[0]?.codigo
+        || '';
+    for (const id of ['nm-periodo', 'nmm-periodo']) {
+        const el = $(id);
+        if (!el) continue;
+        const prev = el.value;
+        el.innerHTML = admPeriodos.length
+            ? admPeriodos.map((p) => `<option value="${esc(p.codigo)}">${esc(p.codigo)}${p.estado === 'cerrado' ? ' (cerrado)' : ''}</option>`).join('')
+            : '<option value="">Sin periodos</option>';
+        el.value = admPeriodos.some((p) => p.codigo === prev) ? prev : abiertoDef;
+    }
+    actualizarAvisoPeriodo();
+}
+
+function cambiarModoMatricula(modo) {
+    document.querySelectorAll('#nm-modos .chip').forEach((c) => {
+        c.setAttribute('aria-pressed', String(c.dataset.modo === modo));
+    });
+    $('nm-vista-individual').hidden = modo !== 'individual';
+    $('nm-vista-masiva').hidden = modo !== 'masiva';
+    $('nm-vista-periodos').hidden = modo !== 'periodos';
+    if (modo === 'masiva') {
+        renderMasivaMaterias();
+        renderMasivaEstudiantes();
+    } else if (modo === 'periodos') {
+        renderPeriodos();
+    }
+}
+
+function alCambiarPeriodoIndividual() {
+    actualizarAvisoPeriodo();
+    cargarContextoEstudiante(false);
+}
+
+// ---- Combobox unificado de estudiantes ----
+function abrirComboEstudiantes() {
+    filtrarComboEstudiantes(true);
+}
+
+function cerrarComboEstudiantes() {
+    const lista = $('nm-est-lista');
+    const input = $('nm-est-input');
+    if (lista) lista.hidden = true;
+    if (input) input.setAttribute('aria-expanded', 'false');
+    comboIndice = -1;
+}
+
+function filtrarComboEstudiantes(mostrarTodoAlAbrir = false) {
+    const input = $('nm-est-input');
+    const listaEl = $('nm-est-lista');
+    if (!input || !listaEl) return;
+    const selActual = admEstudiantes.find((u) => String(u.id) === String($('nm-est').value));
+    const qRaw = input.value.trim();
+    const coincideTextoActual = selActual && qRaw === etiquetaEstudiante(selActual);
+    const q = (mostrarTodoAlAbrir && coincideTextoActual) ? '' : sinTildes(qRaw);
+
+    comboFiltrados = admEstudiantes
+        .filter((u) => coincidePersona([u.nombre_completo, u.username, u.programa || ''], [u.documento], q))
+        .slice(0, 40);
+    comboIndice = comboFiltrados.length ? 0 : -1;
+
+    listaEl.innerHTML = comboFiltrados.length
+        ? comboFiltrados.map((u, idx) => {
+            const inactivo = u.estado_cuenta !== 'ACTIVO' || u.estado_academico !== 'ACTIVO';
+            const badge = inactivo ? `<span class="badge-status status-failed">${esc(u.estado_academico !== 'ACTIVO' ? u.estado_academico : 'INACTIVO')}</span>` : '';
+            return `<button type="button" role="option" class="combo-opcion${idx === comboIndice ? ' activo' : ''}" onmousedown="event.preventDefault(); seleccionarEstudianteCombo(${u.id})">
+                <span><strong>${esc(u.nombre_completo)}</strong><span class="celda-sec">${esc([docTexto(u) || 'sin doc.', u.username, u.programa || 'Sin programa'].join(' · '))}</span></span>
+                ${badge}
+            </button>`;
+        }).join('')
+        : '<p class="texto-sec" style="padding: 12px 14px;">Ningún estudiante coincide con la búsqueda.</p>';
+
+    listaEl.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+}
+
+function seleccionarEstudianteCombo(id) {
+    const u = admEstudiantes.find((x) => x.id === Number(id));
+    if (!u) return;
+    $('nm-est').value = String(u.id);
+    $('nm-est-input').value = etiquetaEstudiante(u);
+    cerrarComboEstudiantes();
+    cargarContextoEstudiante(true);
+}
+
+function teclaComboEstudiantes(e) {
+    const listaEl = $('nm-est-lista');
+    if (e.key === 'Escape') {
+        cerrarComboEstudiantes();
+        return;
+    }
+    if (listaEl.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        abrirComboEstudiantes();
+        e.preventDefault();
+        return;
+    }
+    if (e.key === 'ArrowDown' && comboFiltrados.length) {
+        e.preventDefault();
+        comboIndice = (comboIndice + 1) % comboFiltrados.length;
+    } else if (e.key === 'ArrowUp' && comboFiltrados.length) {
+        e.preventDefault();
+        comboIndice = (comboIndice - 1 + comboFiltrados.length) % comboFiltrados.length;
+    } else if (e.key === 'Enter' && !listaEl.hidden && comboFiltrados[comboIndice]) {
+        e.preventDefault();
+        seleccionarEstudianteCombo(comboFiltrados[comboIndice].id);
+        return;
+    } else {
+        return;
+    }
+    listaEl.querySelectorAll('.combo-opcion').forEach((el, idx) => {
+        el.classList.toggle('activo', idx === comboIndice);
+        if (idx === comboIndice) el.scrollIntoView({ block: 'nearest' });
+    });
+}
+
+document.addEventListener('click', (e) => {
+    const wrap = $('nm-est-input')?.closest('.combo-wrap');
+    if (wrap && !wrap.contains(e.target)) cerrarComboEstudiantes();
+});
+
+async function cargarContextoEstudiante(sincronizarCurso = false) {
+    const estId = $('nm-est').value;
+    const periodo = $('nm-periodo').value || admData.periodoActual;
+    $('nm-carga-periodo').textContent = periodo || '-';
+    if (!estId || !periodo) {
+        nmContexto = null;
+        $('nm-contexto').hidden = true;
+        $('nm-alerta-estado').hidden = true;
+        $('nm-aviso-cambio-curso').hidden = true;
+        $('nm-malla').innerHTML = '<p class="texto-sec">Selecciona un estudiante y un periodo para ver su malla curricular y su historial.</p>';
+        $('nm-carga').innerHTML = vacio(6, 'Selecciona un estudiante para ver su carga del periodo.');
+        actualizarContadorMalla();
+        return;
+    }
+    const reqId = ++nmCargandoId;
+    try {
+        const res = await api(`/api/admin/matriculas/estudiante/${estId}?periodo=${encodeURIComponent(periodo)}`);
+        if (reqId !== nmCargandoId) return;
+        nmContexto = res;
+        const est = res.estudiante;
+        if (sincronizarCurso) {
+            $('nm-curso').value = est.programa_id ? String(est.programa_id) : '';
+        }
+        const pct = res.avance.totalMalla ? Math.round((res.avance.aprobadas / res.avance.totalMalla) * 100) : 0;
+        const estCuenta = est.estado_cuenta === 'ACTIVO' ? 'Cuenta activa' : 'Cuenta inactiva';
+        const estAcad = est.estado_academico === 'ACTIVO' ? 'Activo' : (est.estado_academico === 'GRADUADO' ? 'Graduado' : 'Retirado');
+        $('nm-contexto').innerHTML = `
+            <div class="kpi"><small>Programa actual</small><strong>${esc(est.programa || 'Sin programa')}</strong><span>${esc([est.jornada, est.municipio].filter(Boolean).join(' · ') || 'Sin jornada ni municipio')}</span></div>
+            <div class="kpi"><small>Estado</small><strong>${esc(estAcad)}</strong><span>${esc(estCuenta)}</span></div>
+            <div class="kpi"><small>Avance de malla</small><strong>${res.avance.aprobadas} / ${res.avance.totalMalla}</strong><span>${pct}% aprobado</span><div class="mat-barra-progreso"><i style="width:${pct}%"></i></div></div>
+            <div class="kpi"><small>Carga en ${esc(res.periodo)}</small><strong>${res.cargaPeriodo.length}</strong><span>materia(s) activa(s)</span></div>`;
+        $('nm-contexto').hidden = false;
+
+        const alerta = $('nm-alerta-estado');
+        if (est.estado_cuenta !== 'ACTIVO' || est.estado_academico !== 'ACTIVO') {
+            alerta.className = 'mat-alerta peligro';
+            alerta.textContent = `Atención: este estudiante figura como ${estAcad} (${estCuenta})${est.motivo_estado ? ' · ' + est.motivo_estado : ''}. El servidor bloquea nuevas matrículas mientras no esté activo.`;
+            alerta.hidden = false;
+        } else if (!est.programa_id) {
+            alerta.className = 'mat-alerta';
+            alerta.textContent = 'Este estudiante aún no tiene un programa asignado. Selecciona un curso para ligarlo al matricular.';
+            alerta.hidden = false;
+        } else {
+            alerta.hidden = true;
+        }
+        renderMallaMatricula();
+        renderCargaPeriodo();
+    } catch (e) {
+        if (reqId !== nmCargandoId) return;
+        msg('No se pudo cargar el contexto del estudiante: ' + e.message, false);
+    }
+}
+
+function renderMallaMatricula() {
+    const curso = $('nm-curso').value;
+    const est = nmContexto?.estudiante;
+    const avisoCambio = $('nm-aviso-cambio-curso');
+    if (est?.programa_id && curso && String(est.programa_id) !== String(curso)) {
+        avisoCambio.textContent = `Al confirmar se actualizará el programa del estudiante de "${est.programa}" al curso seleccionado (solo si confirmas el cambio).`;
+        avisoCambio.hidden = false;
+    } else {
+        avisoCambio.hidden = true;
+    }
+
+    const cont = $('nm-malla');
+    if (!nmContexto) {
+        cont.innerHTML = '<p class="texto-sec">Selecciona un estudiante para ver sus materias.</p>';
+        actualizarContadorMalla();
+        return;
+    }
+    const inscritasIds = new Set((nmContexto.cargaPeriodo || []).map((c) => c.asignatura_id));
+    const retiradasMap = new Map((nmContexto.retiradasPeriodo || []).map((r) => [r.asignatura_id, r]));
+    const historial = nmContexto.historial || {};
+
+    const tarjetaAsig = (a) => {
+        const inscrita = inscritasIds.has(a.id);
+        const retirada = retiradasMap.get(a.id);
+        const h = historial[a.id];
+        let cls = 'malla-item';
+        let badge = '<span class="badge-status status-none">Disponible</span>';
+        let estadoData = 'Disponible';
+        if (inscrita) {
+            cls += ' inscrita';
+            badge = `<span class="badge-status status-pending">Inscrita en ${esc(nmContexto.periodo)}</span>`;
+            estadoData = 'Inscrita';
+        } else if (retirada) {
+            cls += ' retirada-per';
+            const extra = (retirada.notas_count || retirada.asistencias_count)
+                ? ` · conserva ${retirada.notas_count} nota(s)`
+                : '';
+            badge = `<span class="badge-status status-pending">Retirada (se reactiva${extra})</span>`;
+            estadoData = 'Retirada';
+        } else if (h?.estado === 'Aprobado') {
+            cls += ' aprobada';
+            const notaTxt = h.definitiva !== null ? h.definitiva.toFixed(1) : 'OK';
+            badge = `<span class="badge-status status-paid">Aprobada (${notaTxt})</span>`;
+            estadoData = 'Aprobado';
+        } else if (h?.estado === 'Reprobado') {
+            cls += ' reprobada';
+            const notaTxt = h.definitiva !== null ? h.definitiva.toFixed(1) : '-';
+            badge = `<span class="badge-status status-failed">Reprobada (${notaTxt}) · Sugerida</span>`;
+            estadoData = 'Reprobado';
+        } else if (h?.estado === 'En curso') {
+            badge = `<span class="badge-status status-pending">En curso (${esc(h.periodo)})</span>`;
+            estadoData = 'En curso';
+        }
+        return `<label class="${cls}">
+            <input type="checkbox" data-asig-id="${a.id}" data-estado="${esc(estadoData)}" ${inscrita ? 'checked disabled' : ''} onchange="sincronizarTarjetaMalla(this)">
+            <span class="malla-item-body">
+                <span class="malla-item-nombre">${esc(a.nombre)}</span>
+                <span class="malla-item-meta">${esc(a.docente || 'Sin docente')}</span>
+                <span>${badge}</span>
+            </span>
+        </label>`;
+    };
+
+    if (!curso) {
+        cont.innerHTML = `<div class="malla-grupo">
+            <div class="malla-grupo-cab"><strong>Todas las asignaturas (sin asignar curso)</strong></div>
+            <div class="malla-grid">${admData.asignaturas.map(tarjetaAsig).join('')}</div>
+        </div>`;
+        actualizarContadorMalla();
+        return;
+    }
+
+    const p = admData.programas.find((x) => String(x.id) === curso);
+    const grupos = new Map();
+    for (const a of admData.asignaturas) {
+        const rel = a.programas.find((x) => String(x.id) === curso);
+        if (!rel) continue;
+        if (!grupos.has(rel.nivel)) grupos.set(rel.nivel, []);
+        grupos.get(rel.nivel).push(a);
+    }
+    const niveles = [...grupos.keys()].sort((a, b) => a - b);
+    if (!niveles.length) {
+        cont.innerHTML = '<p class="texto-sec">Este curso aún no tiene asignaturas en su malla.</p>';
+        actualizarContadorMalla();
+        return;
+    }
+    cont.innerHTML = niveles.map((niv) => {
+        const mats = grupos.get(niv);
+        return `<div class="malla-grupo" data-nivel="${niv}">
+            <div class="malla-grupo-cab">
+                <strong>${esc(p ? nivelTexto(p, niv) : `Nivel ${niv}`)} (${mats.length})</strong>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="marcarBloqueMalla(${niv})">Marcar disponibles</button>
+            </div>
+            <div class="malla-grid">${mats.map(tarjetaAsig).join('')}</div>
+        </div>`;
+    }).join('');
+    actualizarContadorMalla();
+}
+
+function sincronizarTarjetaMalla(cb) {
+    const label = cb.closest('.malla-item');
+    if (label && !cb.disabled) label.classList.toggle('seleccionada', cb.checked);
+    actualizarContadorMalla();
+}
+
+function actualizarContadorMalla() {
+    const sel = document.querySelectorAll('#nm-malla input[type="checkbox"]:checked:not(:disabled)').length;
+    const btn = $('nm-btn-matricular');
+    if (!btn) return;
+    btn.textContent = `Matricular seleccionadas (${sel})`;
+    const est = nmContexto?.estudiante;
+    const perAbierto = periodoEstaAbierto($('nm-periodo')?.value);
+    const estActivo = est && est.estado_cuenta === 'ACTIVO' && est.estado_academico === 'ACTIVO';
+    btn.disabled = !perAbierto || !estActivo;
+}
+
+function marcarBloqueMalla(nivel) {
+    const grupo = document.querySelector(`#nm-malla .malla-grupo[data-nivel="${nivel}"]`);
+    if (!grupo) return;
+    grupo.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach((cb) => {
+        if (cb.dataset.estado !== 'Aprobado') {
+            cb.checked = true;
+            sincronizarTarjetaMalla(cb);
+        }
+    });
+}
+
+function marcarReprobadas() {
+    let marcadas = 0;
+    document.querySelectorAll('#nm-malla input[type="checkbox"]:not(:disabled)').forEach((cb) => {
+        if (cb.dataset.estado === 'Reprobado') {
+            cb.checked = true;
+            sincronizarTarjetaMalla(cb);
+            marcadas++;
+        }
+    });
+    if (!marcadas) msg('No hay materias reprobadas pendientes en esta malla.', false);
+}
+
+function limpiarSeleccionMalla() {
+    document.querySelectorAll('#nm-malla input[type="checkbox"]:not(:disabled)').forEach((cb) => {
+        cb.checked = false;
+        sincronizarTarjetaMalla(cb);
+    });
+}
+
+function renderCargaPeriodo() {
+    const carga = nmContexto?.cargaPeriodo || [];
+    const p = admData.programas.find((x) => x.id === nmContexto?.estudiante?.programa_id);
+    const perAbierto = periodoEstaAbierto($('nm-periodo')?.value);
+    $('nm-carga').innerHTML = carga.length
+        ? carga.map((m) => `<tr>
+            <td>${esc(m.asignatura)}</td>
+            <td>${m.nivel && p ? esc(nivelTexto(p, m.nivel)) : (m.nivel ? `Nivel ${m.nivel}` : '-')}</td>
+            <td>${esc(m.docente || 'Sin docente')}</td>
+            <td class="num">${m.notas_count}</td>
+            <td class="num">${m.asistencias_count}</td>
+            <td><button type="button" class="btn btn-secondary btn-sm" ${perAbierto ? '' : 'disabled title="Periodo cerrado"'} onclick="abrirRetiroMatricula(${m.id})">Retirar</button></td>
+        </tr>`).join('')
+        : vacio(6, 'No tiene asignaturas activas en este periodo.');
+}
+
+async function matricularSeleccionadas(btn) {
+    const estId = $('nm-est').value;
+    if (!estId) return msg('Selecciona un estudiante.', false);
+    const periodo = $('nm-periodo').value;
+    if (!periodoEstaAbierto(periodo)) return msg('El periodo seleccionado está cerrado.', false);
+    const ids = [...document.querySelectorAll('#nm-malla input[type="checkbox"]:checked:not(:disabled)')].map((cb) => Number(cb.dataset.asigId));
+    if (!ids.length) return msg('Marca al menos una asignatura disponible.', false);
+    const curso = $('nm-curso').value || null;
+    const est = nmContexto?.estudiante;
+    const quiereCambiarPrograma = Boolean(curso && String(est?.programa_id || '') !== String(curso));
+
+    if (est?.programa_id && quiereCambiarPrograma) {
+        const nuevo = admData.programas.find((p) => String(p.id) === String(curso));
+        const ok = await confirmar(
+            'Cambiar programa del estudiante',
+            `<strong>${esc(est.nombre_completo)}</strong> está inscrito actualmente en <strong>${esc(est.programa)}</strong>.<br>¿Deseas actualizar su programa a <strong>${esc(nuevo ? nombreCurso(nuevo) : '')}</strong> y matricular ${ids.length} asignatura(s)?`,
+            'Sí, cambiar y matricular'
+        );
+        if (!ok) return;
+    }
+    await conCarga(btn, async () => {
+        try {
+            const r = await api('/api/admin/matriculas', {
+                method: 'POST',
+                body: {
+                    estudiante_id: estId,
+                    programa_id: curso,
+                    asignatura_ids: ids,
+                    periodo,
+                    actualizar_programa: quiereCambiarPrograma
+                }
+            });
+            msg(r.message);
+            await cargarAdmin();
+        } catch (e) {
+            msg(e.message, false);
+        }
+    });
+}
+
+function abrirRetiroMatricula(id) {
+    const item = (nmContexto?.cargaPeriodo || []).find((m) => m.id === id);
+    if (!item) return;
+    retirandoMatriculaId = id;
+    const tieneRegistros = item.notas_count > 0 || item.asistencias_count > 0;
+    $('rt-titulo').textContent = tieneRegistros ? `Retirar "${item.asignatura}"` : `Eliminar matrícula "${item.asignatura}"`;
+    $('rt-info').innerHTML = tieneRegistros
+        ? `Esta matrícula tiene <strong>${item.notas_count} nota(s)</strong> y <strong>${item.asistencias_count} asistencia(s)</strong>.<br>Se marcará como <strong>retirada (retiro lógico)</strong> y sus calificaciones y asistencias se <strong>conservarán intactas</strong>. Si fue un error, podrás reactivarla matriculándola de nuevo en el mismo periodo.`
+        : `Esta matrícula no tiene notas ni asistencias registradas, por lo que se <strong>eliminará definitivamente</strong> de la carga del periodo.`;
+    $('rt-motivo').value = '';
+    $('dlg-retirar').showModal();
+    $('rt-motivo').focus();
+}
+
+async function confirmarRetiroMatricula(btn) {
+    if (!retirandoMatriculaId) return;
+    const motivo = $('rt-motivo').value.trim();
+    if (motivo.length < 3) return msg('Escribe un motivo de al menos 3 caracteres.', false);
+    await conCarga(btn, async () => {
+        try {
+            const r = await api(`/api/admin/matriculas/${retirandoMatriculaId}/retirar`, {
+                method: 'POST',
+                body: { motivo }
+            });
+            $('dlg-retirar').close();
+            retirandoMatriculaId = null;
+            msg(r.message);
+            await cargarAdmin();
+        } catch (e) {
+            msg(e.message, false);
+        }
+    });
+}
+
+// ---- Matrícula masiva ----
+function ocultarDryRun() {
+    const box = $('nmm-dryrun');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+}
+
+function actualizarNivelesMasiva() {
+    const curso = $('nmm-curso').value;
+    const p = admData.programas.find((x) => String(x.id) === curso);
+    const maxNivel = p ? Math.max(1, ...admData.asignaturas.flatMap((a) => a.programas.filter((x) => x.id === p.id).map((x) => x.nivel))) : 1;
+    $('nmm-nivel-txt').textContent = p?.unidad === 'mes' ? 'Mes' : 'Semestre';
+    $('nmm-nivel').innerHTML = Array.from({ length: maxNivel }, (_, i) => `<option value="${i + 1}">${esc(p ? nivelTexto(p, i + 1) : `Nivel ${i + 1}`)}</option>`).join('');
+    const filtroEl = $('nmm-filtro-nivel');
+    if (filtroEl) {
+        const prev = filtroEl.value;
+        filtroEl.innerHTML = `<option value="">Todos los niveles</option><option value="sin_historial">Sin historial / Nuevos</option>` +
+            Array.from({ length: maxNivel }, (_, i) => `<option value="${i + 1}">${esc(p ? nivelTexto(p, i + 1) : `Nivel ${i + 1}`)}</option>`).join('');
+        if ([...filtroEl.options].some((o) => o.value === prev)) filtroEl.value = prev;
+    }
+    ocultarDryRun();
+    renderMasivaMaterias();
+    renderMasivaEstudiantes();
+}
+
+function renderMasivaMaterias() {
+    const curso = $('nmm-curso').value;
+    const nivel = parseInt($('nmm-nivel').value, 10) || 1;
+    const cont = $('nmm-materias');
+    if (!curso) {
+        cont.innerHTML = '<p class="texto-sec">Selecciona un curso para ver las materias del bloque.</p>';
+        return;
+    }
+    const mats = admData.asignaturas.filter((a) => a.programas.some((x) => String(x.id) === curso && x.nivel === nivel));
+    if (!mats.length) {
+        cont.innerHTML = '<p class="texto-sec">No hay asignaturas configuradas en ese semestre/mes.</p>';
+        return;
+    }
+    cont.innerHTML = `<div class="malla-grupo">
+        <div class="malla-grupo-cab"><strong>Materias a inscribir (${mats.length} en este bloque)</strong></div>
+        <div class="malla-grid">${mats.map((a) => `<label class="malla-item seleccionada">
+            <input type="checkbox" data-asig-id="${a.id}" checked onchange="this.closest('.malla-item').classList.toggle('seleccionada', this.checked); ocultarDryRun();">
+            <span class="malla-item-body">
+                <span class="malla-item-nombre">${esc(a.nombre)}</span>
+                <span class="malla-item-meta">${esc(a.docente || 'Sin docente')}</span>
+            </span>
+        </label>`).join('')}</div>
+    </div>`;
+}
+
+function cambiarFiltroMasiva(btn) {
+    nmmFiltro = btn.dataset.filtro;
+    document.querySelectorAll('#nmm-filtros .chip').forEach((c) => {
+        c.setAttribute('aria-pressed', String(c === btn));
+    });
+    renderMasivaEstudiantes();
+}
+
+function estudiantesMasivaVisibles() {
+    const q = sinTildes($('nmm-buscar').value).trim();
+    const curso = $('nmm-curso').value;
+    const periodo = $('nmm-periodo').value;
+    const filtroNivel = $('nmm-filtro-nivel')?.value || '';
+    const conCarga = new Set(admMatriculas.filter((m) => m.periodo === periodo).map((m) => m.estudiante_id));
+    const elegibles = admEstudiantes.filter((u) => u.estado_cuenta === 'ACTIVO' && u.estado_academico === 'ACTIVO');
+    const excluidos = admEstudiantes.length - elegibles.length;
+    const sinProgramaCount = elegibles.filter((u) => !u.programa_id).length;
+    const chipSinProg = $('nmm-chip-sin-prog');
+    if (chipSinProg) chipSinProg.textContent = `Sin programa (${sinProgramaCount})`;
+
+    const visibles = elegibles.filter((u) => {
+        if (nmmFiltro === 'curso' && curso && String(u.programa_id || '') !== String(curso)) return false;
+        if (nmmFiltro === 'sin_carga' && conCarga.has(u.id)) return false;
+        if (nmmFiltro === 'sin_programa' && u.programa_id) return false;
+        if (filtroNivel === 'sin_historial' && u.nivel_actual !== null) return false;
+        if (filtroNivel && filtroNivel !== 'sin_historial' && String(u.nivel_actual || '') !== String(filtroNivel)) return false;
+        return coincidePersona([u.nombre_completo, u.username, u.programa || ''], [u.documento], q);
+    });
+    return { visibles, excluidos, elegiblesCount: elegibles.length };
+}
+
+function renderMasivaEstudiantes() {
+    const { visibles, excluidos, elegiblesCount } = estudiantesMasivaVisibles();
+    $('nmm-excluidos').textContent = `${visibles.length} visible(s) de ${elegiblesCount} activo(s)` + (excluidos ? ` · ${excluidos} excluido(s) automáticamente por cuenta inactiva, retiro o graduación.` : '.');
+    const cont = $('nmm-estudiantes');
+    cont.innerHTML = visibles.length
+        ? visibles.map((u) => {
+            const nivelTxt = u.nivel_actual ? `${u.programa_unidad === 'mes' ? 'Mes' : 'Semestre'} ${u.nivel_actual}` : 'Sin historial';
+            const badge = !u.programa_id
+                ? '<span class="badge-status status-pending">Sin programa asignado</span>'
+                : `<span class="badge-status status-none">${esc(nivelTxt)} · ${u.aprobadas ?? 0} aprobada(s)</span>`;
+            return `<label class="masiva-item">
+                <span class="masiva-item-izq">
+                    <input type="checkbox" data-est-id="${u.id}" ${nmmEstSeleccionados.has(u.id) ? 'checked' : ''} onchange="toggleEstMasiva(${u.id}, this.checked)">
+                    <span><strong>${esc(u.nombre_completo)}</strong><span class="celda-sec">${esc([docTexto(u) || 'sin doc.', u.username, u.programa || 'Sin programa'].join(' · '))}</span></span>
+                </span>
+                ${badge}
+            </label>`;
+        }).join('')
+        : '<p class="texto-sec" style="padding: 16px;">Ningún estudiante activo coincide con el filtro.</p>';
+    actualizarBotonMasiva();
+}
+
+function toggleEstMasiva(id, checked) {
+    if (checked) nmmEstSeleccionados.add(id);
+    else nmmEstSeleccionados.delete(id);
+    ocultarDryRun();
+    actualizarBotonMasiva();
+}
+
+function marcarVisiblesMasiva(marcar) {
+    if (!marcar) {
+        nmmEstSeleccionados.clear();
+    } else {
+        estudiantesMasivaVisibles().visibles.forEach((u) => nmmEstSeleccionados.add(u.id));
+    }
+    ocultarDryRun();
+    renderMasivaEstudiantes();
+}
+
+function actualizarBotonMasiva() {
+    const btn = $('nmm-btn-matricular');
+    if (btn) btn.textContent = `Matricular ${nmmEstSeleccionados.size} estudiante(s)`;
+}
+
+function leerPayloadMasiva() {
+    const curso = $('nmm-curso').value;
+    const nivel = parseInt($('nmm-nivel').value, 10) || 1;
+    const periodo = $('nmm-periodo').value;
+    const asigIds = [...document.querySelectorAll('#nmm-materias input[type="checkbox"]:checked')].map((cb) => Number(cb.dataset.asigId));
+    const estIds = [...nmmEstSeleccionados];
+    if (!curso) throw new Error('Selecciona un curso o programa.');
+    if (!periodoEstaAbierto(periodo)) throw new Error('El periodo seleccionado está cerrado.');
+    if (!asigIds.length) throw new Error('Deja marcada al menos una asignatura del bloque.');
+    if (!estIds.length) throw new Error('Selecciona al menos un estudiante activo.');
+    return {
+        estudiante_ids: estIds,
+        programa_id: curso,
+        nivel,
+        asignatura_ids: asigIds,
+        periodo,
+        omitir_aprobadas: $('nmm-omitir-aprobadas').checked
+    };
+}
+
+async function previsualizarMasiva(btn) {
+    let payload;
+    try { payload = leerPayloadMasiva(); }
+    catch (e) { return msg(e.message, false); }
+
+    await conCarga(btn, async () => {
+        try {
+            const r = await api('/api/admin/matriculas/masiva/previsualizar', { method: 'POST', body: payload });
+            const s = r.resumen;
+            const box = $('nmm-dryrun');
+            box.innerHTML = `
+                <strong>Vista previa (dry-run — sin cambios guardados) · ${esc(r.programa)} (${esc(r.periodo)})</strong>
+                <div class="kpis" style="margin-top: 10px;">
+                    <div class="kpi"><small>Elegibles</small><strong>${s.elegibles}</strong><span>de ${s.totalSolicitados} (tope ${r.topeLote})</span></div>
+                    <div class="kpi"><small>Nuevas</small><strong>${s.nuevas}</strong><span>a crear</span></div>
+                    <div class="kpi"><small>Reactivadas</small><strong>${s.reactivadas}</strong><span>retiradas del periodo</span></div>
+                    <div class="kpi"><small>Omitidas</small><strong>${s.yaInscritas + s.aprobadasOmitidas}</strong><span>${s.yaInscritas} inscritas · ${s.aprobadasOmitidas} aprobadas</span></div>
+                </div>
+                ${r.materiasInvalidas.length ? `<div class="mat-alerta peligro">Materias inválidas omitidas (${s.invalidas}): ${esc(r.materiasInvalidas.map((x) => `${x.nombre || x.id} (${x.motivo})`).join(', '))}</div>` : ''}
+                ${r.detalleExcluidos.length ? `<div class="mat-alerta">Excluidos por estado (${s.excluidosPorEstado}): ${esc(r.detalleExcluidos.map((x) => x.nombre || x.id).join(', '))}</div>` : ''}`;
+            box.hidden = false;
+        } catch (e) {
+            msg(e.message, false);
+        }
+    });
+}
+
+async function matricularMasiva(btn) {
+    let payload;
+    try { payload = leerPayloadMasiva(); }
+    catch (e) { return msg(e.message, false); }
+
+    const p = admData.programas.find((x) => String(x.id) === String(payload.programa_id));
+    const nivelTxt = p ? nivelTexto(p, payload.nivel) : `Nivel ${payload.nivel}`;
+    const ok = await confirmar(
+        'Confirmar matrícula masiva',
+        `Se matricularán <strong>${payload.estudiante_ids.length} estudiante(s)</strong> en <strong>${payload.asignatura_ids.length} asignatura(s)</strong> de <strong>${esc(p ? nombreCurso(p) : '')} (${esc(nivelTxt)})</strong> para el periodo <strong>${esc(payload.periodo)}</strong>.`,
+        'Sí, matricular grupo'
+    );
+    if (!ok) return;
+
+    const idemKey = (window.crypto?.randomUUID ? window.crypto.randomUUID() : `mas-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await conCarga(btn, async () => {
+        try {
+            const r = await api('/api/admin/matriculas/masiva', {
+                method: 'POST',
+                headers: { 'Idempotency-Key': idemKey },
+                body: payload
+            });
+            nmmEstSeleccionados.clear();
+            ocultarDryRun();
+            msg(r.message);
+            await cargarAdmin();
+        } catch (e) {
+            msg(e.message, false);
+        }
+    });
+}
+
+// ---- Gestión de periodos ----
+function renderPeriodos() {
+    $('np-tabla').innerHTML = admPeriodos.length
+        ? admPeriodos.map((p) => {
+            const abierto = p.estado === 'abierto';
+            const badge = abierto ? '<span class="badge-status status-paid">Abierto</span>' : '<span class="badge-status status-failed">Cerrado</span>';
+            const btnTxt = abierto ? 'Cerrar periodo' : 'Abrir periodo';
+            const siguiente = abierto ? 'cerrado' : 'abierto';
+            return `<tr>
+                <td><strong>${esc(p.codigo)}</strong></td>
+                <td>${badge}</td>
+                <td class="num">${p.matriculas_activas}</td>
+                <td><button type="button" class="btn btn-secondary btn-sm" onclick="cambiarEstadoPeriodo(this, '${esc(p.codigo)}', '${siguiente}')">${btnTxt}</button></td>
+            </tr>`;
+        }).join('')
+        : vacio(4, 'Aún no hay periodos creados.');
+}
+
+async function crearPeriodo(btn) {
+    const codigo = $('np-codigo').value.trim().toUpperCase();
+    const estado = $('np-estado').value;
+    if (!/^\d{4}-[AB]$/.test(codigo)) return msg('Código inválido: usa el formato YYYY-A o YYYY-B (ej. 2027-A).', false);
+    await conCarga(btn, async () => {
+        try {
+            const r = await api('/api/admin/periodos', { method: 'POST', body: { codigo, estado } });
+            $('np-codigo').value = '';
+            msg(r.message);
+            await cargarAdmin();
+        } catch (e) {
+            msg(e.message, false);
+        }
+    });
+}
+
+async function cambiarEstadoPeriodo(btn, codigo, nuevoEstado) {
+    if (nuevoEstado === 'cerrado') {
+        const ok = await confirmar(
+            `Cerrar periodo ${codigo}`,
+            `Al cerrar <strong>${esc(codigo)}</strong> no se podrán inscribir ni retirar matrículas en ese periodo.`,
+            'Sí, cerrar periodo'
+        );
+        if (!ok) return;
+    }
+    await conCarga(btn, async () => {
+        try {
+            const r = await api(`/api/admin/periodos/${encodeURIComponent(codigo)}`, {
+                method: 'PATCH',
+                body: { estado: nuevoEstado }
+            });
+            msg(r.message);
+            await cargarAdmin();
+        } catch (e) {
+            msg(e.message, false);
+        }
+    });
+}
+
 async function cargarAdmin() {
-    // Si la lista de matrículas falla, el resto de la administración se muestra igual
-    const [resumen, mats] = await Promise.all([
+    // Si alguna vista auxiliar falla, el resto de la administración se muestra igual
+    const [resumen, mats, perRes, estRes] = await Promise.all([
         api('/api/admin/resumen'),
-        api('/api/admin/matriculas').catch((e) => { msg('No se pudo cargar la lista de matrículas: ' + e.message, false); return { matriculas: [] }; })
+        api('/api/admin/matriculas').catch((e) => { msg('No se pudo cargar la lista de matrículas: ' + e.message, false); return { matriculas: [] }; }),
+        api('/api/admin/periodos').catch((e) => { msg('No se pudieron cargar los periodos: ' + e.message, false); return { periodos: [], periodoActual: null, aviso: null }; }),
+        api('/api/admin/estudiantes').catch((e) => { msg('No se pudo cargar la lista de estudiantes: ' + e.message, false); return { estudiantes: [] }; })
     ]);
     admData = resumen;
     admMatriculas = mats.matriculas;
+    admPeriodos = perRes.periodos || [];
+    admPeriodoAviso = perRes.aviso || null;
+    admEstudiantes = estRes.estudiantes || [];
+
     const { usuarios, programas, periodoActual } = admData;
     $('na-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(usuarios.filter((u) => u.rol === 'Docente'), (u) => u.nombre_completo);
     $('na-programa').innerHTML = '<option value="">(general, sin curso)</option>' + opt(programas, nombreCurso);
     $('nu-programa').innerHTML = '<option value="">(sin programa)</option>' + opt(programas, (p) => (p.resolucion ? `${p.nombre} (Res. ${p.resolucion})` : p.nombre));
-    $('nm-curso').innerHTML = '<option value="">(sin curso, solo una asignatura)</option>' + opt(programas, nombreCurso);
-    filtrarEstudiantes('nm-buscar', 'nm-est', cursoDelEstudiante);
-    if (!$('nm-periodo').value) $('nm-periodo').value = periodoActual;
+    const prevCurso = $('nm-curso').value;
+    $('nm-curso').innerHTML = '<option value="">(sin curso, solo asignaturas)</option>' + opt(programas, nombreCurso);
+    if (prevCurso && programas.some((p) => String(p.id) === prevCurso)) $('nm-curso').value = prevCurso;
+
+    const prevMasivaCurso = $('nmm-curso').value;
+    $('nmm-curso').innerHTML = opt(programas, nombreCurso);
+    if (prevMasivaCurso && programas.some((p) => String(p.id) === prevMasivaCurso)) $('nmm-curso').value = prevMasivaCurso;
+
+    poblarPeriodosDesdeApi(perRes.periodoActual || periodoActual);
+    renderPeriodos();
+
+    const estPrev = $('nm-est').value;
+    const sigue = admEstudiantes.find((u) => String(u.id) === String(estPrev));
+    const inicial = sigue || admEstudiantes.find((u) => u.estado_cuenta === 'ACTIVO' && u.estado_academico === 'ACTIVO') || admEstudiantes[0];
+    if (inicial) {
+        $('nm-est').value = String(inicial.id);
+        $('nm-est-input').value = etiquetaEstudiante(inicial);
+    } else {
+        $('nm-est').value = '';
+        $('nm-est-input').value = '';
+    }
+    const esMismoEst = Boolean(sigue && String(sigue.id) === String(estPrev));
+    await cargarContextoEstudiante(!esMismoEst);
+    actualizarNivelesMasiva();
+
     $('adm-cursos').innerHTML = programas.map((p) => `<tr><td>${esc(nombreCurso(p))}<span class="sub">${esc(duracionTexto(p))}</span></td><td>${esc(p.resolucion || 'Curso corto')}</td>
         <td class="num">${p.estudiantes}</td><td class="num">${p.asignaturas}</td></tr>`).join('');
     const docentes = usuarios.filter((u) => u.rol === 'Docente');
@@ -2556,7 +3415,6 @@ function descargarClavesLote() {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 const crearAsignatura = (btn) => accionAdmin(btn, '/api/admin/asignaturas', { nombre: $('na-nombre').value, docente_id: $('na-docente').value || null, programa_id: $('na-programa').value || null, nivel: $('na-nivel').value });
-const matricular = (btn) => accionAdmin(btn, '/api/admin/matriculas', { estudiante_id: $('nm-est').value, programa_id: $('nm-curso').value || null, asignatura_id: $('nm-asig').value || null, nivel: $('nm-nivel').value, periodo: $('nm-periodo').value });
 // ---- Buscar estudiantes (matrícula y pagos manuales) ----
 const docTexto = (u) => (u.documento ? `${u.tipo_documento || ''} ${u.documento}`.trim() : '');
 const etiquetaEstudiante = (u) => [u.nombre_completo, docTexto(u) || 'sin documento', u.username].join(' · ');
@@ -2885,7 +3743,7 @@ function renderCuentas() {
     const q = sinTildes($('cu-buscar').value).trim();
     const qNum = q.replace(/\D/g, '');
     const lista = cuData.cuentas.filter((c) =>
-        (!rolF || (rolF === 'Administrativo' ? !['Docente', 'Estudiante'].includes(c.rol) : c.rol === rolF)) &&
+        (!rolF || c.rol === rolF) &&
         (!estF || c.estado_vista === estF) &&
         (!q || sinTildes(c.nombre).includes(q) || (qNum.length >= 3 && String(c.documento || '').includes(qNum))));
     $('cu-conteo').textContent = `${lista.length} cuenta${lista.length === 1 ? '' : 's'}`;
@@ -2893,7 +3751,7 @@ function renderCuentas() {
         const editable = c.id !== cuData.yo && c.rol !== 'Administrador';
         const vence = !c.fecha_vencimiento_acceso ? 'Sin vencimiento'
             : `${fechaCorta(c.fecha_vencimiento_acceso)}<span class="celda-sec">${c.dias >= 0 ? `Quedan ${c.dias} día${c.dias === 1 ? '' : 's'}` : `Venció hace ${-c.dias} día${c.dias === -1 ? '' : 's'}`}</span>`;
-        const acciones = !editable ? `<span class="celda-sec">${c.id === cuData.yo ? 'Tu cuenta' : 'Solo el Administrador'}</span>`
+        const acciones = !editable ? `<span class="celda-sec">${c.id === cuData.yo ? 'Tu cuenta' : 'Cuenta protegida'}</span>`
             : `<div class="acciones-fila">
                 ${c.estado_vista === 'INACTIVO_RETIRADO'
                     ? `<button type="button" class="btn btn-secondary btn-sm" onclick="activarCuenta(this, ${c.id})">Activar</button>`
@@ -3017,14 +3875,23 @@ async function anularPago(btn, id, monto) {
 }
 
 // ---- Confirmación con ventana propia (devuelve true si la persona acepta) ----
-function confirmar(titulo, html, boton) {
+function confirmar(titulo, html, boton, peligro = false) {
     return new Promise((resolver) => {
         const d = $('dlg-confirmar');
+        const si = $('cf-si');
         $('cf-titulo').textContent = titulo;
         $('cf-texto').innerHTML = html;
-        $('cf-si').textContent = boton;
+        si.textContent = boton;
+        d.classList.toggle('peligro', !!peligro);
+        si.classList.toggle('btn-danger', !!peligro);
+        si.classList.toggle('btn-primary', !peligro);
         d.returnValue = '';
-        d.addEventListener('close', () => resolver(d.returnValue === 'si'), { once: true });
+        d.addEventListener('close', () => {
+            d.classList.remove('peligro');
+            si.classList.remove('btn-danger');
+            si.classList.add('btn-primary');
+            resolver(d.returnValue === 'si');
+        }, { once: true });
         d.showModal();
         d.querySelector('button[value="no"]').focus();
     });
