@@ -51,8 +51,7 @@ CREATE TABLE IF NOT EXISTS matriculas (
     id SERIAL PRIMARY KEY,
     estudiante_id INT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
     asignatura_id INT NOT NULL REFERENCES asignaturas(id) ON DELETE CASCADE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (estudiante_id, asignatura_id)
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS calificaciones (
@@ -93,10 +92,14 @@ UPDATE matriculas
 SET periodo = TO_CHAR(created_at, 'YYYY') || CASE WHEN EXTRACT(MONTH FROM created_at) <= 6 THEN '-A' ELSE '-B' END
 WHERE periodo IS NULL;
 ALTER TABLE matriculas ALTER COLUMN periodo SET NOT NULL;
+ALTER TABLE matriculas DROP CONSTRAINT IF EXISTS matriculas_estudiante_id_asignatura_id_key;
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'matriculas_periodo_formato') THEN
         ALTER TABLE matriculas ADD CONSTRAINT matriculas_periodo_formato CHECK (periodo ~ '^[0-9]{4}-[AB]$');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'matriculas_estudiante_asignatura_periodo_key') THEN
+        ALTER TABLE matriculas ADD CONSTRAINT matriculas_estudiante_asignatura_periodo_key UNIQUE (estudiante_id, asignatura_id, periodo);
     END IF;
 END $$;
 
@@ -342,6 +345,7 @@ CREATE TABLE IF NOT EXISTS asistencias (
     UNIQUE (matricula_id, semana)
 );
 CREATE INDEX IF NOT EXISTS asistencias_matricula_idx ON asistencias (matricula_id);
+ALTER TABLE public.asistencias ENABLE ROW LEVEL SECURITY;
 
 -- ---------- Seguridad: cerrar la API pública de Supabase ----------
 -- El portal entra solo por el servidor (rol postgres, dueño de las tablas, que no se ve afectado por RLS).
@@ -369,3 +373,6 @@ CREATE INDEX IF NOT EXISTS asignaturas_docente_idx ON asignaturas (docente_id); 
 CREATE INDEX IF NOT EXISTS asignaturas_programa_idx ON asignaturas (programa_id);     -- asignaturas de un curso
 CREATE INDEX IF NOT EXISTS usuarios_programa_idx ON usuarios (programa_id);           -- estudiantes de un curso
 CREATE INDEX IF NOT EXISTS usuarios_username_lower_idx ON usuarios (LOWER(username)); -- login sin distinguir mayúsculas
+CREATE INDEX IF NOT EXISTS usuarios_rol_idx ON usuarios (rol_id);
+CREATE INDEX IF NOT EXISTS transacciones_registrado_por_idx ON transacciones (registrado_por);
+CREATE INDEX IF NOT EXISTS abonos_matricula_registrado_por_idx ON abonos_matricula (registrado_por);

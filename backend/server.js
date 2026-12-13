@@ -382,7 +382,8 @@ const asegurarAsistencias = () => (asistenciasListas ||= db.query(
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE (matricula_id, semana)
     );
-    CREATE INDEX IF NOT EXISTS asistencias_matricula_idx ON asistencias (matricula_id);`
+    CREATE INDEX IF NOT EXISTS asistencias_matricula_idx ON asistencias (matricula_id);
+    ALTER TABLE public.asistencias ENABLE ROW LEVEL SECURITY;`
 ).catch((e) => { asistenciasListas = null; throw e; }));
 
 app.get('/api/docente/asignaturas', auth, rol('Docente', 'Administrador'), async (req, res) => {
