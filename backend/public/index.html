@@ -2188,7 +2188,7 @@ async function cargarCertificados() {
         const av = pct(el.aprobadas, el.totalMalla);
         $('cert-kpis').innerHTML =
             kpi('Avance del curso completo', `${el.aprobadas} / ${el.totalMalla}`, el.cursoCompleto ? 'Todas las asignaturas aprobadas' : `${av} % aprobado`) +
-            kpi('Estado de módulos', el.pazYSalvo ? 'Paz y Salvo' : COP(el.saldoTotal), el.pazYSalvo ? 'Sin deuda pendiente' : 'Falta por pagar') +
+            kpi('Estado de módulos', el.pazYSalvo ? 'Paz y Salvo' : (el.tieneModulos === false ? 'Sin módulos' : COP(el.saldoTotal)), el.pazYSalvo ? 'Sin deuda pendiente' : (el.tieneModulos === false ? 'Pendiente por Secretaría' : 'Falta por pagar')) +
             kpi('Costo del certificado', 'Gratuito', 'Incluido al finalizar el curso');
         $('cert-estado').textContent = el.elegible
             ? 'Cumples todos los requisitos del curso completo. Ya puedes generar tu certificado PDF con código QR.'
@@ -2205,7 +2205,7 @@ async function cargarCertificados() {
 const generarCertificado = (btn) => conCarga(btn, async () => {
     try {
         const r = await api('/api/certificados', { method: 'POST' });
-        msg('Certificado generado: ' + r.codigo);
+        msg((r.reutilizado ? 'Certificado vigente: ' : 'Certificado generado: ') + r.codigo);
         await cargarCertificados();
         verPdf(r.codigo);
     } catch (e) { msg(e.message, false); }

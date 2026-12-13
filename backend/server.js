@@ -70,6 +70,29 @@ app.use(express.static(path.join(__dirname, 'public')));
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nuevaReferencia = (usuarioId) => `CEP-${Date.now()}-${usuarioId}-${crypto.randomBytes(2).toString('hex')}`;
 
+// Ejecuta fn(cli) en una transacción segura: si ROLLBACK falla (ej. corte del pooler),
+// destruye la conexión con cli.release(rbErr) sin ocultar el error original.
+async function conTransaccion(fn) {
+    const cli = await db.pool.connect();
+    let releaseErr;
+    try {
+        await cli.query('BEGIN');
+        const resultado = await fn(cli);
+        await cli.query('COMMIT');
+        return resultado;
+    } catch (err) {
+        try {
+            await cli.query('ROLLBACK');
+        } catch (rbErr) {
+            releaseErr = rbErr;
+            console.error('[BD] Error al ejecutar ROLLBACK (descartando conexión):', rbErr.message);
+        }
+        throw err;
+    } finally {
+        cli.release(releaseErr);
+    }
+}
+
 // Huella corta de la contraseña guardada: va dentro del token. Si la clave cambia (o el admin la resetea),
 // la huella deja de coincidir y todas las sesiones anteriores se cierran al instante.
 const huellaClave = (hash) => crypto.createHash('sha256').update(String(hash)).digest('base64url').slice(0, 16);
@@ -530,9 +553,7 @@ app.post('/api/docente/notas/lote', auth, rol('Docente', 'Administrador'), async
     // Si una matrícula y corte/semana vienen repetidos, gana el último
     const notasUnicas = [...new Map(notas.map((n) => [`${n.m}-${n.c}`, n])).values()];
     const asistUnicas = [...new Map(asist.map((x) => [`${x.m}-${x.s}`, x])).values()];
-    const cli = await db.pool.connect();
-    try {
-        await cli.query('BEGIN');
+    await conTransaccion(async (cli) => {
         if (notasUnicas.length) {
             await cli.query(
                 `INSERT INTO calificaciones (matricula_id, corte, nota)
@@ -558,13 +579,7 @@ app.post('/api/docente/notas/lote', auth, rol('Docente', 'Administrador'), async
                 [guardarAsist.map((x) => x.m), guardarAsist.map((x) => x.s), guardarAsist.map((x) => x.e)]
             );
         }
-        await cli.query('COMMIT');
-    } catch (e) {
-        await cli.query('ROLLBACK');
-        throw e;
-    } finally {
-        cli.release();
-    }
+    });
 
     const partes = [];
     if (notasUnicas.length) partes.push(`${notasUnicas.length} nota(s)`);
@@ -831,46 +846,42 @@ app.post('/api/admin/usuarios/lote', auth, rol('Administrador'), subirExcel, asy
     }
 
     // Todo o nada: si algo falla, no se guarda ningún cambio
-    const cliente = await db.pool.connect();
     const creados = [];
     let actualizados = 0;
     try {
-        await cliente.query('BEGIN');
-        for (const r of revisadas) {
-            if (r.accion === 'sin cambios') continue;
-            let id = r.actual?.id;
-            if (r.accion === 'crear') {
-                const clave = r.clave || claveTemporal();
-                id = (await cliente.query(
-                    `INSERT INTO usuarios (username, password_hash, nombre_completo, email, tipo_documento, documento, telefono, rol_id, programa_id, debe_cambiar_clave)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE) RETURNING id`,
-                    [r.username.toLowerCase(), await bcrypt.hash(clave, 10), r.datos.nombre_completo, r.datos.email, r.datos.tipo_documento,
-                     r.datos.documento, r.datos.telefono, r.rolId, r.rolNombre === 'Estudiante' ? r.programa?.id || null : null]
-                )).rows[0].id;
-                creados.push({ username: r.username.toLowerCase(), nombre: r.datos.nombre_completo, rol: r.rolNombre, clave_generada: r.clave ? null : clave });
-            } else {
-                await cliente.query(
-                    `UPDATE usuarios SET nombre_completo = $2, email = $3, tipo_documento = $4, documento = $5, telefono = $6, programa_id = $7 WHERE id = $1`,
-                    [id, r.datos.nombre_completo, r.datos.email, r.datos.tipo_documento, r.datos.documento, r.datos.telefono,
-                     r.rolNombre === 'Estudiante' ? r.programa?.id || null : null]
-                );
-                actualizados++;
+        await conTransaccion(async (cliente) => {
+            for (const r of revisadas) {
+                if (r.accion === 'sin cambios') continue;
+                let id = r.actual?.id;
+                if (r.accion === 'crear') {
+                    const clave = r.clave || claveTemporal();
+                    id = (await cliente.query(
+                        `INSERT INTO usuarios (username, password_hash, nombre_completo, email, tipo_documento, documento, telefono, rol_id, programa_id, debe_cambiar_clave)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE) RETURNING id`,
+                        [r.username.toLowerCase(), await bcrypt.hash(clave, 10), r.datos.nombre_completo, r.datos.email, r.datos.tipo_documento,
+                         r.datos.documento, r.datos.telefono, r.rolId, r.rolNombre === 'Estudiante' ? r.programa?.id || null : null]
+                    )).rows[0].id;
+                    creados.push({ username: r.username.toLowerCase(), nombre: r.datos.nombre_completo, rol: r.rolNombre, clave_generada: r.clave ? null : clave });
+                } else {
+                    await cliente.query(
+                        `UPDATE usuarios SET nombre_completo = $2, email = $3, tipo_documento = $4, documento = $5, telefono = $6, programa_id = $7 WHERE id = $1`,
+                        [id, r.datos.nombre_completo, r.datos.email, r.datos.tipo_documento, r.datos.documento, r.datos.telefono,
+                         r.rolNombre === 'Estudiante' ? r.programa?.id || null : null]
+                    );
+                    actualizados++;
+                }
+                if (r.periodo) {
+                    await cliente.query(
+                        `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
+                         SELECT $1, pa.asignatura_id, $3 FROM programa_asignaturas pa WHERE pa.programa_id = $2 AND pa.nivel = 1 ON CONFLICT DO NOTHING`,
+                        [id, r.programa.id, r.periodo]
+                    );
+                }
             }
-            if (r.periodo) {
-                await cliente.query(
-                    `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
-                     SELECT $1, pa.asignatura_id, $3 FROM programa_asignaturas pa WHERE pa.programa_id = $2 AND pa.nivel = 1 ON CONFLICT DO NOTHING`,
-                    [id, r.programa.id, r.periodo]
-                );
-            }
-        }
-        await cliente.query('COMMIT');
+        });
     } catch (e) {
-        await cliente.query('ROLLBACK').catch(() => {});
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Algún usuario, correo o documento se repite con otro usuario. No se guardó ningún cambio.' });
         throw e;
-    } finally {
-        cliente.release();
     }
     const partes = [creados.length && `${creados.length} usuario(s) creado(s)`, actualizados && `${actualizados} actualizado(s)`].filter(Boolean);
     res.status(201).json({ success: true, confirmado: true, message: partes.join(' y '), creados, actualizados });
@@ -1039,34 +1050,30 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
         });
     }
 
-    const cliente = await db.pool.connect();
     try {
-        await cliente.query('BEGIN');
-        const idNueva = new Map();
-        for (const a of asignaturas) {
-            if (a.accion === 'crear') {
-                const r = await cliente.query('INSERT INTO asignaturas (nombre, docente_id) VALUES ($1, $2) RETURNING id', [a.nombre, a.docente?.id || null]);
-                if (a.curso) await cliente.query('INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel) VALUES ($1, $2, 1)', [a.curso.id, r.rows[0].id]);
-                idNueva.set(sinTilde(a.nombre), r.rows[0].id);
-            } else if (a.accion === 'actualizar') {
-                await cliente.query('UPDATE asignaturas SET nombre = $2, docente_id = $3 WHERE id = $1', [a.id, a.nombre, a.docente?.id || null]);
+        await conTransaccion(async (cliente) => {
+            const idNueva = new Map();
+            for (const a of asignaturas) {
+                if (a.accion === 'crear') {
+                    const r = await cliente.query('INSERT INTO asignaturas (nombre, docente_id) VALUES ($1, $2) RETURNING id', [a.nombre, a.docente?.id || null]);
+                    if (a.curso) await cliente.query('INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel) VALUES ($1, $2, 1)', [a.curso.id, r.rows[0].id]);
+                    idNueva.set(sinTilde(a.nombre), r.rows[0].id);
+                } else if (a.accion === 'actualizar') {
+                    await cliente.query('UPDATE asignaturas SET nombre = $2, docente_id = $3 WHERE id = $1', [a.id, a.nombre, a.docente?.id || null]);
+                }
             }
-        }
-        const nuevas = matriculas.filter((m) => m.accion === 'crear');
-        if (nuevas.length) {
-            await cliente.query(
-                `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
-                 SELECT * FROM unnest($1::int[], $2::int[], $3::varchar[]) ON CONFLICT DO NOTHING`,
-                [nuevas.map((m) => m.estudianteId), nuevas.map((m) => m.asigId ?? idNueva.get(m.nueva)), nuevas.map((m) => m.periodo)]
-            );
-        }
-        await cliente.query('COMMIT');
+            const nuevas = matriculas.filter((m) => m.accion === 'crear');
+            if (nuevas.length) {
+                await cliente.query(
+                    `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
+                     SELECT * FROM unnest($1::int[], $2::int[], $3::varchar[]) ON CONFLICT DO NOTHING`,
+                    [nuevas.map((m) => m.estudianteId), nuevas.map((m) => m.asigId ?? idNueva.get(m.nueva)), nuevas.map((m) => m.periodo)]
+                );
+            }
+        });
     } catch (e) {
-        await cliente.query('ROLLBACK').catch(() => {});
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Algún nombre de asignatura se repite. No se guardó ningún cambio.' });
         throw e;
-    } finally {
-        cliente.release();
     }
     const partes = [
         resumen.asignaturas.crear && `${resumen.asignaturas.crear} asignatura(s) creada(s)`,
@@ -1377,52 +1384,37 @@ app.post('/api/estudiantes/:id/pagos', auth, rol('Secretaria', 'Administrador'),
     const nota = String(b.nota || '').trim().slice(0, 120) || null;
     if (!Number.isFinite(monto) || monto <= 0) throw httpError(400, 'El pago debe ser mayor que 0');
     if (!MEDIOS_CAJA.includes(medio)) throw httpError(400, 'Elige el medio de pago');
-    const cli = await db.pool.connect();
-    try {
-        await cli.query('BEGIN');
-        const saldo = Number((await cli.query(
+    const { saldo, recibo } = await conTransaccion(async (cli) => {
+        const s = Number((await cli.query(
             `SELECT COALESCE(SUM(cm.valor_total), 0) - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a JOIN cartera_matriculas c2 ON c2.id = a.cartera_id
                                                                  WHERE c2.estudiante_id = $1), 0) AS s
              FROM cartera_matriculas cm WHERE cm.estudiante_id = $1`, [id]
         )).rows[0].s);
-        if (saldo <= 0) throw httpError(400, 'Este estudiante no tiene módulos pendientes');
-        if (monto > saldo) throw httpError(400, `El pago supera lo que debe (${saldo.toLocaleString('es-CO')})`);
+        if (s <= 0) throw httpError(400, 'Este estudiante no tiene módulos pendientes');
+        if (monto > s) throw httpError(400, `El pago supera lo que debe (${s.toLocaleString('es-CO')})`);
         const t = await cli.query(
             `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado, tipo, medio, registrado_por, nota)
              VALUES ($1, $2, $3, 'COP', 'ACCEPTED', 'MATRICULA', $4, $5, $6) RETURNING id`,
             [`CAJA-${Date.now()}-${id}-${crypto.randomBytes(2).toString('hex')}`, id, monto, medio, req.user.id, nota]
         );
         await repartirPago(cli, id, t.rows[0].id, monto);
-        await cli.query('COMMIT');
-        res.json({ success: true, message: monto === saldo ? 'Pago registrado: queda a Paz y Salvo' : 'Pago registrado', recibo: t.rows[0].id });
-    } catch (e) {
-        await cli.query('ROLLBACK');
-        throw e;
-    } finally {
-        cli.release();
-    }
+        return { saldo: s, recibo: t.rows[0].id };
+    });
+    res.json({ success: true, message: monto === saldo ? 'Pago registrado: queda a Paz y Salvo' : 'Pago registrado', recibo });
 });
 
 // Solo el Administrador anula un pago de secretaría mal registrado. Los pagos en línea (ePayco) no se anulan aquí.
 app.delete('/api/pagos/:id', auth, rol('Administrador'), async (req, res) => {
     const id = parseInt(req.params.id, 10) || 0;
-    const cli = await db.pool.connect();
-    try {
-        await cli.query('BEGIN');
+    await conTransaccion(async (cli) => {
         const t = (await cli.query(`SELECT medio, estado, tipo FROM transacciones WHERE id = $1 FOR UPDATE`, [id])).rows[0];
         if (!t || t.tipo !== 'MATRICULA' || t.estado !== 'ACCEPTED') throw httpError(404, 'No se encontró ese pago');
         if (t.medio === 'ePayco') throw httpError(400, 'Los pagos en línea no se anulan desde el portal');
         await cli.query('DELETE FROM abonos_matricula WHERE transaccion_id = $1', [id]);
         await cli.query(`UPDATE transacciones SET estado = 'ANULADO', updated_at = CURRENT_TIMESTAMP WHERE id = $1`, [id]);
-        await cli.query('COMMIT');
-        console.log(`[Pagos] ${req.user.username} anuló el pago ${id}`);
-        res.json({ success: true, message: 'Pago anulado' });
-    } catch (e) {
-        await cli.query('ROLLBACK');
-        throw e;
-    } finally {
-        cli.release();
-    }
+    });
+    console.log(`[Pagos] ${req.user.username} anuló el pago ${id}`);
+    res.json({ success: true, message: 'Pago anulado' });
 });
 
 // Estudiante: sus módulos, lo que debe y cuánto puede pagar
@@ -1582,9 +1574,7 @@ const comprobanteEpayco = (d) => Object.fromEntries(CAMPOS_EPAYCO.filter((k) => 
 
 // Aplica el resultado de ePayco. Solo pasa a ACCEPTED una vez (un aviso repetido no se aplica dos veces).
 async function aplicarPago({ referencia, estado, refEpayco, monto, usuarioId, datos }) {
-    const cli = await db.pool.connect();
-    try {
-        await cli.query('BEGIN');
+    const estadoAplicado = await conTransaccion(async (cli) => {
         const params = [referencia, estado, refEpayco, monto, datos ? JSON.stringify(comprobanteEpayco(datos)) : null];
         let extra = '';
         if (usuarioId) { params.push(usuarioId); extra = 'AND usuario_id = $6'; }
@@ -1597,14 +1587,9 @@ async function aplicarPago({ referencia, estado, refEpayco, monto, usuarioId, da
         );
         const t = r.rows[0];
         if (t && t.estado === 'ACCEPTED' && t.tipo === 'MATRICULA') await repartirPago(cli, t.usuario_id, t.id, t.monto);
-        await cli.query('COMMIT');
-        if (t) return t.estado;
-    } catch (e) {
-        await cli.query('ROLLBACK');
-        throw e;
-    } finally {
-        cli.release();
-    }
+        return t ? t.estado : null;
+    });
+    if (estadoAplicado) return estadoAplicado;
     const actual = await db.query(
         `SELECT estado FROM transacciones WHERE referencia_pago = $1 AND monto = $2 ${usuarioId ? 'AND usuario_id = $3' : ''}`,
         usuarioId ? [referencia, monto, usuarioId] : [referencia, monto]
@@ -1741,6 +1726,8 @@ app.post('/api/pagos/webhook', async (req, res) => {
 
 // ---------- Certificados ----------
 // El certificado es GRATUITO y solo se genera al culminar el curso completo (todas las asignaturas del programa aprobadas y paz y salvo en módulos).
+const TIPO_CERTIFICADO_CULMINACION = 'Certificado de Culminación de Estudios y Paz y Salvo';
+
 async function elegibilidadCertificado(usuarioId) {
     const [uRes, mat] = await Promise.all([
         db.query(
@@ -1751,6 +1738,9 @@ async function elegibilidadCertificado(usuarioId) {
         estadoMatricula(usuarioId)
     ]);
     const u = uRes.rows[0];
+    const tieneModulos = mat.cobros.length > 0;
+    const esGraduado = u?.estado_academico === 'GRADUADO';
+    const pazYSalvo = (tieneModulos || esGraduado) && mat.saldoTotal <= 0;
     if (!u || !u.programa_id) {
         return {
             elegible: false,
@@ -1758,8 +1748,10 @@ async function elegibilidadCertificado(usuarioId) {
             programa: null,
             aprobadas: 0,
             totalMalla: 0,
+            cursoCompleto: false,
+            tieneModulos,
             saldoTotal: mat.saldoTotal,
-            pazYSalvo: mat.saldoTotal <= 0
+            pazYSalvo
         };
     }
 
@@ -1785,14 +1777,15 @@ async function elegibilidadCertificado(usuarioId) {
     });
 
     const totalMalla = mallaIds.size;
-    const aprobadas = u.estado_academico === 'GRADUADO' ? totalMalla : aprobadasIds.size;
-    const cursoCompleto = totalMalla > 0 && (u.estado_academico === 'GRADUADO' || aprobadas >= totalMalla);
-    const pazYSalvo = mat.saldoTotal <= 0;
+    const aprobadas = esGraduado ? totalMalla : aprobadasIds.size;
+    const cursoCompleto = totalMalla > 0 && (esGraduado || aprobadas >= totalMalla);
     let motivo = null;
     if (!cursoCompleto) {
         motivo = totalMalla
             ? `El certificado solo se genera al terminar el curso completo: llevas ${aprobadas} de ${totalMalla} asignaturas aprobadas.`
             : 'Tu programa aún no tiene malla curricular configurada.';
+    } else if (!tieneModulos && !esGraduado) {
+        motivo = 'Aún no tienes módulos de matrícula registrados en tu estado de cuenta. Solicita a Secretaría la validación de tu cartera para habilitar el certificado.';
     } else if (!pazYSalvo) {
         motivo = `Debes estar a Paz y Salvo con todos los módulos del curso para generar el certificado (saldo pendiente: $${Math.round(mat.saldoTotal).toLocaleString('es-CO')} COP).`;
     }
@@ -1804,6 +1797,7 @@ async function elegibilidadCertificado(usuarioId) {
         aprobadas,
         totalMalla,
         cursoCompleto,
+        tieneModulos,
         saldoTotal: mat.saldoTotal,
         pazYSalvo
     };
@@ -1824,16 +1818,127 @@ app.get('/api/certificados/mios', auth, async (req, res) => {
 app.post('/api/certificados', auth, rol('Estudiante'), async (req, res) => {
     const el = await elegibilidadCertificado(req.user.id);
     if (!el.elegible) {
-        return res.status(el.cursoCompleto && !el.pazYSalvo ? 402 : 400).json({ success: false, message: el.motivo });
+        return res.status(el.cursoCompleto && el.tieneModulos && !el.pazYSalvo ? 402 : 400).json({ success: false, message: el.motivo });
     }
-    const codigo = `CEP-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-    await db.query(
-        `INSERT INTO certificados (codigo_verificacion, usuario_id, tipo_certificado, transaccion_id)
-         VALUES ($1, $2, 'Certificado de Culminación de Estudios y Paz y Salvo', NULL)`,
-        [codigo, req.user.id]
-    );
-    res.status(201).json({ success: true, codigo });
+    const { codigo, reutilizado } = await conTransaccion(async (cli) => {
+        await cli.query('SELECT id FROM usuarios WHERE id = $1 FOR UPDATE', [req.user.id]);
+        const previo = await cli.query(
+            `SELECT codigo_verificacion FROM certificados
+             WHERE usuario_id = $1 AND tipo_certificado = $2 AND activo
+             ORDER BY id DESC LIMIT 1`,
+            [req.user.id, TIPO_CERTIFICADO_CULMINACION]
+        );
+        if (previo.rows[0]) {
+            return { codigo: previo.rows[0].codigo_verificacion, reutilizado: true };
+        }
+        const nuevoCodigo = `CEP-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+        await cli.query(
+            `INSERT INTO certificados (codigo_verificacion, usuario_id, tipo_certificado, transaccion_id)
+             VALUES ($1, $2, $3, NULL)`,
+            [nuevoCodigo, req.user.id, TIPO_CERTIFICADO_CULMINACION]
+        );
+        return { codigo: nuevoCodigo, reutilizado: false };
+    });
+    res.status(reutilizado ? 200 : 201).json({ success: true, codigo, reutilizado });
 });
+
+function dibujarCertificadoPdf(doc, { cert, filas, periodos, urlVerificacion, qr }) {
+    const margen = 48;
+    const x0 = margen;
+    const anchoUtil = doc.page.width - margen * 2;
+    const xFin = x0 + anchoUtil;
+    const yLimite = doc.page.height - margen;
+    const cols = [x0, 302, 348, 394, 440, 490];
+    const anchos = [248, 42, 42, 42, 46, 74];
+
+    const dibujarMarcaDeAgua = () => {
+        if (!MODO_DEMO) return;
+        doc.save().rotate(-35, { origin: [306, 396] }).fontSize(46).fillColor('#c53030').fillOpacity(0.18)
+            .text('DOCUMENTO DE PRUEBA', 0, 340, { width: 612, align: 'center', lineBreak: false })
+            .fontSize(24).text('Sin validez · Versión de demostración', 0, 410, { width: 612, align: 'center', lineBreak: false }).restore();
+    };
+
+    const dibujarEncabezadoTabla = (yIni) => {
+        doc.fontSize(8.5).fillColor('#4a5568');
+        ['Asignatura', 'Corte 1', 'Corte 2', 'Corte 3', 'Acum.', 'Estado'].forEach((t, i) =>
+            doc.text(t, cols[i], yIni, { width: anchos[i], lineBreak: false })
+        );
+        const yRes = yIni + 16;
+        doc.moveTo(x0, yRes - 3).lineTo(xFin, yRes - 3).strokeColor('#cbd5e0').stroke();
+        return yRes;
+    };
+
+    doc.fontSize(20).fillColor('#2b6cb0').text('CEPDECO', { align: 'center' });
+    doc.fontSize(9.5).fillColor('#718096').text(RAZON_SOCIAL, { align: 'center' });
+    doc.fontSize(8.5).text(`NIT ${NIT} · Licencia de funcionamiento: ${LICENCIA}`, { align: 'center' });
+    doc.moveDown(1);
+    doc.fontSize(14).fillColor('#2d3748').text(cert.tipo_certificado.toUpperCase(), { align: 'center' });
+    doc.moveDown(0.8);
+    doc.fontSize(10).fillColor('#2d3748').text(
+        `La Corporación certifica que ${cert.nombre_completo} (usuario ${cert.username}) ha culminado satisfactoriamente ` +
+        `el plan de estudios del curso completo y se encuentra a paz y salvo por concepto de matrícula, ` +
+        `con el siguiente registro de calificaciones:`,
+        { align: 'justify' }
+    );
+    doc.moveDown(0.5);
+    doc.fontSize(9.5).fillColor('#2d3748')
+        .text(!cert.programa ? 'Programa: Sin asignar' : cert.programa_tipo === 'CURSO' ? `Curso: ${cert.programa}`
+            : `Programa técnico laboral: ${cert.programa} (Resolución ${cert.programa_resolucion})`, x0)
+        .text(`Periodo: ${periodos}`, x0);
+    doc.moveDown(0.6);
+
+    let y = dibujarEncabezadoTabla(doc.y);
+    doc.fontSize(8.5).fillColor('#2d3748');
+    filas.forEach((row) => {
+        const r = resumenNotas(row.c1, row.c2, row.c3);
+        const fila = [row.nombre, ...r.notas.map((v) => (v === null ? '-' : v.toFixed(1))), r.acumulado.toFixed(2), r.estado];
+        const altoNombre = doc.heightOfString(row.nombre, { width: anchos[0] });
+        const altoFila = Math.max(15, Math.ceil(altoNombre) + 4);
+        if (y + altoFila > yLimite) {
+            dibujarMarcaDeAgua();
+            doc.addPage();
+            y = dibujarEncabezadoTabla(margen);
+            doc.fontSize(8.5).fillColor('#2d3748');
+        }
+        doc.text(fila[0], cols[0], y, { width: anchos[0] });
+        for (let i = 1; i < fila.length; i++) {
+            doc.text(fila[i], cols[i], y, { width: anchos[i], lineBreak: false });
+        }
+        y += altoFila;
+    });
+
+    const ALTO_BLOQUE_FINAL = 224;
+    if (y + ALTO_BLOQUE_FINAL > yLimite) {
+        dibujarMarcaDeAgua();
+        doc.addPage();
+        y = margen;
+    }
+
+    doc.y = y + 10;
+    doc.fontSize(8.5).fillColor('#718096')
+        .text(`Nota mínima aprobatoria: ${NOTA_MINIMA.toFixed(1)}. El estado se define al tener los 3 cortes.`, x0, doc.y)
+        .text(`Fecha de emisión: ${new Date(cert.fecha_emision).toLocaleDateString('es-CO')}`, x0);
+
+    const fy = y + 72;
+    doc.moveTo(206, fy).lineTo(406, fy).strokeColor('#4a5568').stroke();
+    if (FIRMA_CERTIFICADO) {
+        doc.fontSize(10).fillColor('#2d3748').text(FIRMA_CERTIFICADO.nombre, x0, fy + 6, { width: anchoUtil, align: 'center' });
+        doc.fontSize(9).fillColor('#4a5568').text(FIRMA_CERTIFICADO.cargo, x0, doc.y, { width: anchoUtil, align: 'center' });
+    } else {
+        doc.fontSize(10).fillColor('#2d3748').text('Dirección General', x0, fy + 6, { width: anchoUtil, align: 'center' });
+        doc.fontSize(9).fillColor('#4a5568').text('CEPDECO', x0, doc.y, { width: anchoUtil, align: 'center' });
+    }
+
+    const qrY = Math.max(fy + 46, 560);
+    doc.image(qr, x0, qrY, { width: 96 });
+    doc.fontSize(9.5).fillColor('#2d3748').text('Verificación pública', 160, qrY + 8);
+    doc.fontSize(8.5).fillColor('#4a5568')
+        .text(`Código: ${cert.codigo_verificacion}`, 160, qrY + 24)
+        .text('Escanee el código QR para validar la autenticidad', 160, qrY + 38)
+        .text(urlVerificacion, 160, qrY + 52, { width: 400 });
+
+    dibujarMarcaDeAgua();
+}
 
 app.get('/api/certificados/:codigo/pdf', auth, async (req, res) => {
     const c = await db.query(
@@ -1863,73 +1968,11 @@ app.get('/api/certificados/:codigo/pdf', auth, async (req, res) => {
     const urlVerificacion = `${PUBLIC_URL}/verificar/${cert.codigo_verificacion}`;
     const qr = await QRCode.toBuffer(urlVerificacion, { width: 220, margin: 1 });
 
-    const doc = new PDFDocument({ size: 'LETTER', margin: 60 });
+    const doc = new PDFDocument({ size: 'LETTER', margin: 48 });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${cert.codigo_verificacion}.pdf"`);
     doc.pipe(res);
-
-    doc.fontSize(22).fillColor('#2b6cb0').text('CEPDECO', { align: 'center' });
-    doc.fontSize(10).fillColor('#718096').text(RAZON_SOCIAL, { align: 'center' });
-    doc.fontSize(9).text(`NIT ${NIT} · Licencia de funcionamiento: ${LICENCIA}`, { align: 'center' });
-    doc.moveDown(2);
-    doc.fontSize(16).fillColor('#2d3748').text(cert.tipo_certificado.toUpperCase(), { align: 'center' });
-    doc.moveDown(1.5);
-    doc.fontSize(11).fillColor('#2d3748').text(
-        `La Corporación certifica que ${cert.nombre_completo} (usuario ${cert.username}) ha culminado satisfactoriamente ` +
-        `el plan de estudios del curso completo y se encuentra a paz y salvo por concepto de matrícula, ` +
-        `con el siguiente registro de calificaciones:`,
-        { align: 'justify' }
-    );
-    doc.moveDown(0.8);
-    const x0 = 60;
-    doc.fontSize(10).fillColor('#2d3748')
-        .text(!cert.programa ? 'Programa: Sin asignar' : cert.programa_tipo === 'CURSO' ? `Curso: ${cert.programa}`
-            : `Programa técnico laboral: ${cert.programa} (Resolución ${cert.programa_resolucion})`, x0)
-        .text(`Periodo: ${periodos}`, x0);
-    doc.moveDown(1);
-
-    const cols = [x0, 280, 330, 380, 430, 485];
-    const ancho = (i) => (i === 0 ? 210 : i === 5 ? 70 : 45);
-    let y = doc.y;
-    doc.fontSize(9).fillColor('#4a5568');
-    ['Asignatura', 'Corte 1', 'Corte 2', 'Corte 3', 'Acum.', 'Estado'].forEach((t, i) => doc.text(t, cols[i], y, { width: ancho(i) }));
-    y += 16;
-    doc.moveTo(x0, y - 3).lineTo(552, y - 3).strokeColor('#cbd5e0').stroke();
-    doc.fillColor('#2d3748');
-    n.rows.forEach((row) => {
-        const r = resumenNotas(row.c1, row.c2, row.c3);
-        const fila = [row.nombre, ...r.notas.map((v) => (v === null ? '-' : v.toFixed(1))), r.acumulado.toFixed(2), r.estado];
-        fila.forEach((t, i) => doc.text(t, cols[i], y, { width: ancho(i) }));
-        y += 18;
-    });
-    doc.y = y + 20;
-    doc.fontSize(9).fillColor('#718096')
-        .text(`Nota mínima aprobatoria: ${NOTA_MINIMA.toFixed(1)}. El estado se define al tener los 3 cortes.`, x0, doc.y)
-        .text(`Fecha de emisión: ${new Date(cert.fecha_emision).toLocaleDateString('es-CO')}`, x0);
-
-    const fy = doc.y + 55;
-    doc.moveTo(206, fy).lineTo(406, fy).strokeColor('#4a5568').stroke();
-    if (FIRMA_CERTIFICADO) {
-        doc.fontSize(10).fillColor('#2d3748').text(FIRMA_CERTIFICADO.nombre, x0, fy + 6, { width: 492, align: 'center' });
-        doc.fontSize(9).fillColor('#4a5568').text(FIRMA_CERTIFICADO.cargo, x0, doc.y, { width: 492, align: 'center' });
-    } else {
-        doc.fontSize(10).fillColor('#2d3748').text('Dirección General', x0, fy + 6, { width: 492, align: 'center' });
-        doc.fontSize(9).fillColor('#4a5568').text('CEPDECO', x0, doc.y, { width: 492, align: 'center' });
-    }
-
-    const qrY = Math.max(doc.y + 30, 540);
-    doc.image(qr, x0, qrY, { width: 110 });
-    doc.fontSize(10).fillColor('#2d3748').text('Verificación pública', 190, qrY + 10);
-    doc.fontSize(9).fillColor('#4a5568')
-        .text(`Código: ${cert.codigo_verificacion}`, 190, qrY + 28)
-        .text('Escanee el código QR para validar la autenticidad', 190, qrY + 44)
-        .text(urlVerificacion, 190, qrY + 60, { width: 360 });
-    // En la demo, marca de agua: los certificados de prueba no tienen validez (lo dicen los Términos de uso)
-    if (MODO_DEMO) {
-        doc.save().rotate(-35, { origin: [306, 396] }).fontSize(46).fillColor('#c53030').fillOpacity(0.18)
-            .text('DOCUMENTO DE PRUEBA', 0, 340, { width: 612, align: 'center', lineBreak: false })
-            .fontSize(24).text('Sin validez · Versión de demostración', 0, 410, { width: 612, align: 'center', lineBreak: false }).restore();
-    }
+    dibujarCertificadoPdf(doc, { cert, filas: n.rows, periodos, urlVerificacion, qr });
     doc.end();
 });
 
@@ -2016,10 +2059,10 @@ const esErrorDeBD = (err) =>
     /timeout|Connection terminated|credentials/i.test(err.message || '');
 
 app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
     if (err.type === 'entity.parse.failed') return res.status(400).json({ success: false, message: 'JSON inválido' });
     if (err.type === 'entity.too.large') return res.status(413).json({ success: false, message: 'El archivo es muy grande (máximo 2 MB)' });
     if (err.status && err.status < 500) return res.status(err.status).json({ success: false, message: err.message });
-    if (res.headersSent) return next(err);
     if (esErrorDeBD(err)) {
         console.error(`❌ Sin conexión con la BD (${err.code || 'sin código'}): ${err.message}`);
         return res.status(503).json({ success: false, message: 'El portal no pudo conectarse a la base de datos. Intenta de nuevo en un momento.' });
@@ -2032,4 +2075,5 @@ if (require.main === module) {
     app.listen(PORT, () => console.log(`🚀 Servidor Backend corriendo exitosamente en el puerto ${PORT}`));
 }
 
+app._interno = { conTransaccion, dibujarCertificadoPdf };
 module.exports = app;
