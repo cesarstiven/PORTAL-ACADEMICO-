@@ -1385,11 +1385,16 @@ app.post('/api/estudiantes/:id/pagos', auth, rol('Secretaria', 'Administrador'),
     if (!Number.isFinite(monto) || monto <= 0) throw httpError(400, 'El pago debe ser mayor que 0');
     if (!MEDIOS_CAJA.includes(medio)) throw httpError(400, 'Elige el medio de pago');
     const { saldo, recibo } = await conTransaccion(async (cli) => {
-        const s = Number((await cli.query(
-            `SELECT COALESCE(SUM(cm.valor_total), 0) - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a JOIN cartera_matriculas c2 ON c2.id = a.cartera_id
-                                                                 WHERE c2.estudiante_id = $1), 0) AS s
-             FROM cartera_matriculas cm WHERE cm.estudiante_id = $1`, [id]
-        )).rows[0].s);
+        const cobros = (await cli.query(
+            `SELECT cm.id,
+                    cm.valor_total - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a WHERE a.cartera_id = cm.id), 0) AS saldo
+             FROM cartera_matriculas cm
+             WHERE cm.estudiante_id = $1
+             ORDER BY cm.fecha_limite_pago, cm.id
+             FOR UPDATE`,
+            [id]
+        )).rows;
+        const s = Math.round(cobros.reduce((acc, c) => acc + Math.max(0, Number(c.saldo)), 0) * 100) / 100;
         if (s <= 0) throw httpError(400, 'Este estudiante no tiene módulos pendientes');
         if (monto > s) throw httpError(400, `El pago supera lo que debe (${s.toLocaleString('es-CO')})`);
         const t = await cli.query(

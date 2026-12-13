@@ -2211,12 +2211,17 @@ const generarCertificado = (btn) => conCarga(btn, async () => {
     } catch (e) { msg(e.message, false); }
 });
 
+function abrirBlobPdf(blob) {
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), win ? 60000 : 1000);
+}
+
 async function verPdf(codigo) {
     try {
         const res = await fetch('/api/certificados/' + encodeURIComponent(codigo) + '/pdf', { headers: { Authorization: 'Bearer ' + token } });
         if (!res.ok) throw new Error('No se pudo abrir el PDF');
-        const url = URL.createObjectURL(await res.blob());
-        window.open(url, '_blank');
+        abrirBlobPdf(await res.blob());
     } catch (e) { msg(e.message, false); }
 }
 
@@ -2301,7 +2306,7 @@ async function verRecibo(id) {
     try {
         const res = await fetch(`/api/recibos/${id}.pdf`, { headers: { Authorization: 'Bearer ' + token } });
         if (!res.ok) throw new Error('No se pudo abrir el recibo');
-        window.open(URL.createObjectURL(await res.blob()), '_blank');
+        abrirBlobPdf(await res.blob());
     } catch (e) { msg(e.message, false); }
 }
 
