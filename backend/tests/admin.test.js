@@ -21,6 +21,7 @@ function crearEstadoInicial() {
             { id: 1, username: 'admin1', password_hash: '$2a$10$hashadmin1', nombre_completo: 'Admin Uno', email: 'admin1@t.co', rol_id: 3, programa_id: null, estado_academico: 'ACTIVO', estado_cuenta: 'ACTIVO', fecha_vencimiento_acceso: null },
             { id: 2, username: 'admin2', password_hash: '$2a$10$hashadmin2', nombre_completo: 'Admin Dos', email: 'admin2@t.co', rol_id: 3, programa_id: null, estado_academico: 'ACTIVO', estado_cuenta: 'ACTIVO', fecha_vencimiento_acceso: null },
             { id: 3, username: 'docente1', password_hash: '$2a$10$hashdoc1', nombre_completo: 'Docente Uno', email: 'doc1@t.co', rol_id: 2, programa_id: null, estado_academico: 'ACTIVO', estado_cuenta: 'ACTIVO', fecha_vencimiento_acceso: null },
+            { id: 4, username: 'docente_inactivo', password_hash: '$2a$10$hashdoc2', nombre_completo: 'Docente Inactivo', email: 'doc2@t.co', rol_id: 2, programa_id: null, estado_academico: 'ACTIVO', estado_cuenta: 'INACTIVO_RETIRADO', fecha_vencimiento_acceso: null },
             { id: 10, username: 'est_activo', password_hash: '$2a$10$hashest1', nombre_completo: 'Estudiante Activo', email: 'est1@t.co', rol_id: 1, programa_id: 1, estado_academico: 'ACTIVO', estado_cuenta: 'ACTIVO', fecha_vencimiento_acceso: null },
             { id: 11, username: 'est_inactivo', password_hash: '$2a$10$hashest2', nombre_completo: 'Estudiante Inactivo', email: 'est2@t.co', rol_id: 1, programa_id: 1, estado_academico: 'RETIRADO_DESERTOR', estado_cuenta: 'INACTIVO_RETIRADO', fecha_vencimiento_acceso: null },
             { id: 12, username: 'est_belleza', password_hash: '$2a$10$hashest3', nombre_completo: 'Estudiante Belleza', email: 'est3@t.co', rol_id: 1, programa_id: 2, estado_academico: 'ACTIVO', estado_cuenta: 'ACTIVO', fecha_vencimiento_acceso: null }
@@ -93,11 +94,11 @@ function crearMockDb() {
         }
 
         // PUT /api/admin/usuarios/:id
-        if (sql.startsWith('SELECT u.id, r.nombre AS rol FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1')) {
+        if (sql.startsWith('SELECT u.id, u.programa_id, r.nombre AS rol FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1')) {
             const u = state.usuarios.find((x) => x.id === params[0]);
             if (!u) return { rows: [], rowCount: 0 };
             const r = state.roles.find((x) => x.id === u.rol_id);
-            return { rows: [{ id: u.id, rol: r.nombre }], rowCount: 1 };
+            return { rows: [{ id: u.id, programa_id: u.programa_id, rol: r.nombre }], rowCount: 1 };
         }
         if (sql.startsWith('UPDATE usuarios SET nombre_completo = $2')) {
             const u = state.usuarios.find((x) => x.id === params[0]);
@@ -155,6 +156,20 @@ function crearMockDb() {
             return { rows: [{ id }], rowCount: 1 };
         }
 
+        // docenteValido & PUT /api/admin/asignaturas/:id
+        if (sql.startsWith('SELECT u.id, u.estado_cuenta FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1')) {
+            const docRol = state.roles.find((r) => r.nombre === 'Docente').id;
+            const u = state.usuarios.find((x) => x.id === params[0] && x.rol_id === docRol);
+            return { rows: u ? [{ id: u.id, estado_cuenta: u.estado_cuenta }] : [], rowCount: u ? 1 : 0 };
+        }
+        if (sql.startsWith('UPDATE asignaturas SET nombre = $2, docente_id = $3 WHERE id = $1')) {
+            const a = state.asignaturas.find((x) => x.id === params[0]);
+            if (a) {
+                a.nombre = params[1];
+                a.docente_id = params[2];
+            }
+            return { rows: [], rowCount: a ? 1 : 0 };
+        }
         // POST /api/admin/asignaturas & academico/lote
         if (sql === 'SELECT nombre FROM asignaturas') {
             return { rows: state.asignaturas.map((a) => ({ nombre: a.nombre })), rowCount: state.asignaturas.length };
@@ -357,6 +372,10 @@ function crearMockDb() {
             }
             return { rows: [], rowCount: u ? 1 : 0 };
         }
+        if (sql === 'SELECT COUNT(*)::int AS total FROM asignaturas WHERE docente_id = $1') {
+            const total = state.asignaturas.filter((a) => a.docente_id === params[0]).length;
+            return { rows: [{ total }], rowCount: 1 };
+        }
 
         throw new Error(`SQL no mockeado en admin.test.js: ${sql}`);
     };
@@ -460,7 +479,7 @@ test('1. PUT /api/admin/usuarios/:id bloquea editar o cambiar clave de otro Admi
         body: { nombre_completo: 'Estudiante Editado', email: 'est1@t.co', programa_id: 1 }
     });
     assert.equal(okEst.status, 200);
-    assert.equal(state.usuarios[3].nombre_completo, 'Estudiante Editado');
+    assert.equal(state.usuarios.find((u) => u.id === 10).nombre_completo, 'Estudiante Editado');
 });
 
 test('2. validarPersona rechaza nombre o correo > 100 caracteres (alineado con VARCHAR(100))', async () => {
@@ -725,4 +744,69 @@ test('17. POST /api/estudiantes/:id/modulos no colisiona tras eliminar un módul
     const sig = await reqJson('/api/estudiantes/12/modulos', { method: 'POST', body: { modulos: 1, desde: '2026-04' } });
     assert.equal(sig.status, 200);
     assert.equal(state.cartera_matriculas.at(-1).concepto, 'Mes 4: Pestañas');
+});
+
+test('18. docenteValido rechaza con 409 a un docente inactivo en POST y PUT /api/admin/asignaturas', async () => {
+    const postInac = await reqJson('/api/admin/asignaturas', {
+        method: 'POST',
+        body: { nombre: 'Nueva Materia Bloque 3', docente_id: 4 }
+    });
+    assert.equal(postInac.status, 409);
+    assert.match(postInac.data.message, /inactivo/i);
+
+    const putInac = await reqJson('/api/admin/asignaturas/101', {
+        method: 'PUT',
+        body: { nombre: 'Informática 1 y 2', docente_id: 4 }
+    });
+    assert.equal(putInac.status, 409);
+
+    const putOk = await reqJson('/api/admin/asignaturas/101', {
+        method: 'PUT',
+        body: { nombre: 'Informática 1 y 2', docente_id: 3 }
+    });
+    assert.equal(putOk.status, 200);
+});
+
+test('19. PUT /api/admin/usuarios/:id registra cambio_programa en auditoria_matriculas solo si cambia programa_id', async () => {
+    // Sin cambio de programa_id (est_activo tiene programa_id: 1)
+    const sinCambio = await reqJson('/api/admin/usuarios/10', {
+        method: 'PUT',
+        body: { nombre_completo: 'Estudiante Activo', email: 'est1@t.co', programa_id: 1 }
+    });
+    assert.equal(sinCambio.status, 200);
+    assert.equal(state.auditoria_matriculas.filter((a) => a.accion === 'cambio_programa').length, 0);
+
+    // Con cambio de programa_id (1 -> 2)
+    const conCambio = await reqJson('/api/admin/usuarios/10', {
+        method: 'PUT',
+        body: { nombre_completo: 'Estudiante Activo', email: 'est1@t.co', programa_id: 2 }
+    });
+    assert.equal(conCambio.status, 200);
+    const logs = state.auditoria_matriculas.filter((a) => a.accion === 'cambio_programa' && a.estudiante_id === 10);
+    assert.equal(logs.length, 1);
+});
+
+test('20. PUT /api/gerente/cuentas/:id/estado exige confirmar_graduado y avisa asignaturas al inactivar docente', async () => {
+    const sinConfirm = await reqJson('/api/gerente/cuentas/10/estado', {
+        method: 'PUT',
+        body: { estado: 'INACTIVO_RETIRADO', motivo: 'Graduado' }
+    });
+    assert.equal(sinConfirm.status, 409);
+    assert.equal(state.usuarios.find((u) => u.id === 10).estado_academico, 'ACTIVO');
+
+    const conConfirm = await reqJson('/api/gerente/cuentas/10/estado', {
+        method: 'PUT',
+        body: { estado: 'INACTIVO_RETIRADO', motivo: 'Graduado', confirmar_graduado: true }
+    });
+    assert.equal(conConfirm.status, 200);
+    assert.equal(state.usuarios.find((u) => u.id === 10).estado_academico, 'GRADUADO');
+
+    // Docente 3 tiene 5 asignaturas asignadas
+    const inacDoc = await reqJson('/api/gerente/cuentas/3/estado', {
+        method: 'PUT',
+        body: { estado: 'INACTIVO_RETIRADO', motivo: 'Fin de contrato docente' }
+    });
+    assert.equal(inacDoc.status, 200);
+    assert.equal(inacDoc.data.asignaturas_afectadas, 5);
+    assert.match(inacDoc.data.message, /5 asignatura\(s\)/);
 });

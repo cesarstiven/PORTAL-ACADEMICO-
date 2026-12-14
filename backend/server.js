@@ -637,7 +637,7 @@ app.get('/api/admin/resumen', auth, rol('Administrador'), async (req, res) => {
          LEFT JOIN programas p ON p.id = u.programa_id ORDER BY u.id`
     );
     const asignaturas = await db.query(
-        `SELECT a.id, a.nombre, a.docente_id, u.nombre_completo AS docente,
+        `SELECT a.id, a.nombre, a.docente_id, u.nombre_completo AS docente, u.estado_cuenta AS docente_estado,
                 COALESCE((SELECT json_agg(json_build_object('id', pa.programa_id, 'nivel', pa.nivel)) FROM programa_asignaturas pa
                           WHERE pa.asignatura_id = a.id), '[]') AS programas,
                 (SELECT COUNT(*) FROM matriculas m WHERE m.asignatura_id = a.id AND m.estado = 'activa')::int AS estudiantes
@@ -698,7 +698,7 @@ app.put('/api/admin/usuarios/:id', auth, rol('Administrador'), async (req, res) 
     const id = parseInt(req.params.id, 10) || 0;
     const b = req.body || {};
     const actual = (await db.query(
-        'SELECT u.id, r.nombre AS rol FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1', [id])).rows[0];
+        'SELECT u.id, u.programa_id, r.nombre AS rol FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1', [id])).rows[0];
     if (!actual) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
     if (actual.rol === 'Administrador' && actual.id !== req.user.id) {
         return res.status(403).json({ success: false, message: 'No puedes editar ni cambiar la clave de otro Administrador' });
@@ -711,16 +711,26 @@ app.put('/api/admin/usuarios/:id', auth, rol('Administrador'), async (req, res) 
     const programa = actual.rol === 'Estudiante' && b.programa_id ? parseInt(b.programa_id, 10) || null : null;
     try {
         const hashNueva = nuevaClave ? await bcrypt.hash(nuevaClave, 10) : null;
-        await db.query(
-            `UPDATE usuarios
-             SET nombre_completo = $2, email = $3, tipo_documento = $4, documento = $5, telefono = $6, programa_id = $7,
-                 municipio = $8, jornada = $9,
-                 password_hash = COALESCE($10, password_hash),
-                 debe_cambiar_clave = CASE WHEN $10 IS NOT NULL THEN TRUE ELSE debe_cambiar_clave END
-             WHERE id = $1`,
-            [id, datos.nombre_completo, datos.email, datos.tipo_documento, datos.documento, datos.telefono, programa,
-             actual.rol === 'Estudiante' ? origen.municipio : null, actual.rol === 'Estudiante' ? origen.jornada : null, hashNueva]
-        );
+        await conTransaccion(async (cli) => {
+            await cli.query(
+                `UPDATE usuarios
+                 SET nombre_completo = $2, email = $3, tipo_documento = $4, documento = $5, telefono = $6, programa_id = $7,
+                     municipio = $8, jornada = $9,
+                     password_hash = COALESCE($10, password_hash),
+                     debe_cambiar_clave = CASE WHEN $10 IS NOT NULL THEN TRUE ELSE debe_cambiar_clave END
+                 WHERE id = $1`,
+                [id, datos.nombre_completo, datos.email, datos.tipo_documento, datos.documento, datos.telefono, programa,
+                 actual.rol === 'Estudiante' ? origen.municipio : null, actual.rol === 'Estudiante' ? origen.jornada : null, hashNueva]
+            );
+            if (actual.rol === 'Estudiante' && (actual.programa_id ?? null) !== (programa ?? null)) {
+                await registrarAuditoria(cli, {
+                    usuarioId: req.user.id,
+                    accion: 'cambio_programa',
+                    estudianteId: id,
+                    snapshot: { programa_anterior: actual.programa_id ?? null, programa_nuevo: programa ?? null, origen: 'editar_usuario' }
+                });
+            }
+        });
         res.json({ success: true, message: nuevaClave ? 'Datos actualizados. Deberá cambiar la clave temporal al entrar' : 'Datos actualizados' });
     } catch (e) {
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Ese correo o documento ya pertenece a otro usuario' });
@@ -997,9 +1007,10 @@ app.get('/api/admin/estudiantes', auth, rol('Administrador'), async (req, res) =
         filtros.push(`(LOWER(u.nombre_completo) LIKE $${idx} OR LOWER(u.username) LIKE $${idx} OR COALESCE(u.documento, '') LIKE $${idx})`);
     }
     const r = await db.query(
-        `SELECT u.id, u.username, u.nombre_completo, u.tipo_documento, u.documento,
+        `SELECT u.id, u.username, u.nombre_completo, u.tipo_documento, u.documento, u.telefono,
                 u.programa_id, p.nombre AS programa, p.unidad AS programa_unidad,
-                u.estado_academico, u.estado_cuenta
+                u.estado_academico, u.estado_cuenta,
+                EXISTS (SELECT 1 FROM cartera_matriculas cm WHERE cm.estudiante_id = u.id) AS tiene_modulos
          FROM usuarios u
          JOIN roles r ON r.id = u.rol_id
          LEFT JOIN programas p ON p.id = u.programa_id
@@ -1231,11 +1242,15 @@ app.get('/api/admin/matriculas/estudiante/:id', auth, rol('Administrador'), asyn
     });
 });
 
-// Docente válido por id (o null = sin docente)
+// Docente válido y activo por id (o null = sin docente)
 async function docenteValido(cliente, docenteId) {
     if (!docenteId) return null;
-    const r = await cliente.query(`SELECT u.id FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1 AND r.nombre = 'Docente'`, [docenteId]);
+    const r = await cliente.query(
+        `SELECT u.id, u.estado_cuenta FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1 AND r.nombre = 'Docente'`,
+        [docenteId]
+    );
     if (!r.rows.length) throw httpError(400, 'El docente elegido no existe o no tiene rol Docente');
+    if (r.rows[0].estado_cuenta !== 'ACTIVO') throw httpError(409, 'El docente elegido está inactivo; elige un docente activo');
     return r.rows[0].id;
 }
 
@@ -2548,6 +2563,7 @@ app.get('/api/gerente/cuentas', auth, rol('Administrador'), async (req, res) => 
     const r = await db.query(
         `SELECT u.id, u.nombre_completo AS nombre, u.tipo_documento, u.documento, r.nombre AS rol,
                 COALESCE(pr.nombre, (SELECT string_agg(a.nombre, ', ' ORDER BY a.nombre) FROM asignaturas a WHERE a.docente_id = u.id)) AS detalle,
+                (SELECT COUNT(*)::int FROM asignaturas a WHERE a.docente_id = u.id) AS asignaturas_count,
                 u.estado_cuenta, u.fecha_vencimiento_acceso::text AS fecha_vencimiento_acceso, u.motivo_estado,
                 u.fecha_vencimiento_acceso - ${HOY_SQL} AS dias,
                 CASE WHEN u.estado_cuenta <> 'ACTIVO' OR u.fecha_vencimiento_acceso < ${HOY_SQL} THEN 'INACTIVO_RETIRADO'
@@ -2586,6 +2602,9 @@ app.put('/api/gerente/cuentas/:id/estado', auth, rol('Administrador'), async (re
         if (motivo === 'Graduado' && u.rol !== 'Estudiante') {
             throw httpError(400, 'El motivo "Graduado" solo aplica a estudiantes');
         }
+        if (motivo === 'Graduado' && req.body?.confirmar_graduado !== true) {
+            throw httpError(409, 'Confirmación requerida: marcar como Graduado habilita el certificado de culminación. Confirma explícitamente tras verificar malla y Paz y Salvo.');
+        }
         // En estudiantes, el motivo define el estado académico (así la tasa de deserción refleja la realidad)
         await db.query(
             `UPDATE usuarios SET estado_cuenta = 'INACTIVO_RETIRADO', motivo_estado = $2::varchar,
@@ -2593,7 +2612,17 @@ app.put('/api/gerente/cuentas/:id/estado', auth, rol('Administrador'), async (re
                                             WHEN $2::varchar = 'Retiro voluntario' THEN 'RETIRADO_DESERTOR'
                                             WHEN $2::varchar = 'Graduado' THEN 'GRADUADO' ELSE estado_academico END
              WHERE id = $1`, [u.id, motivo, u.rol]);
-        return res.json({ success: true, message: 'Cuenta pasada a Inactivo / Ya no continúa' });
+        let asignaturasAfectadas = 0;
+        if (u.rol === 'Docente') {
+            asignaturasAfectadas = (await db.query('SELECT COUNT(*)::int AS total FROM asignaturas WHERE docente_id = $1', [u.id])).rows[0].total;
+        }
+        return res.json({
+            success: true,
+            asignaturas_afectadas: asignaturasAfectadas,
+            message: asignaturasAfectadas > 0
+                ? `Cuenta pasada a Inactivo. Atención: ${asignaturasAfectadas} asignatura(s) quedaron con docente inactivo; reasígnalas en Cursos y asignaturas.`
+                : 'Cuenta pasada a Inactivo / Ya no continúa'
+        });
     }
     if (estado !== 'ACTIVO') throw httpError(400, 'Estado inválido');
     // Si su fecha ya pasó, se le da 1 mes desde hoy (si no, volvería a quedar inactiva al instante)

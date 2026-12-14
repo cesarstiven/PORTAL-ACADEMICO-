@@ -1276,11 +1276,11 @@
                         <label class="campo"><span>Teléfono</span><input id="nu-tel" type="tel" autocomplete="off"></label>
                         <label class="campo"><span>Clave temporal (mín. 8)</span><input id="nu-pass" type="password" autocomplete="new-password"></label>
                         <label class="campo campo-corto"><span>Rol</span>
-                            <select id="nu-rol"><option>Estudiante</option><option>Docente</option><option>Administrador</option></select>
+                            <select id="nu-rol" onchange="actualizarCamposNuevoUsuario()"><option>Estudiante</option><option>Docente</option><option>Administrador</option></select>
                         </label>
-                        <label class="campo campo-ancho"><span>Programa (solo estudiantes)</span><select id="nu-programa"></select></label>
-                        <label class="campo"><span>Municipio de origen (estudiantes)</span><select id="nu-municipio"><option value="">Sin registrar</option><option>Agustín Codazzi</option><option>Becerril</option><option>La Paz</option><option>Manaure</option><option>San Diego</option><option>Valledupar</option></select></label>
-                        <label class="campo campo-corto"><span>Jornada (estudiantes)</span><select id="nu-jornada"><option value="">Sin registrar</option><option>Mañana</option><option>Tarde</option><option>Sabatino</option><option>Nocturno</option><option>Dominical</option></select></label>
+                        <label class="campo campo-ancho" id="nu-programa-campo"><span>Programa (solo estudiantes)</span><select id="nu-programa"></select></label>
+                        <label class="campo" id="nu-municipio-campo"><span>Municipio de origen (estudiantes)</span><select id="nu-municipio"><option value="">Sin registrar</option><option>Agustín Codazzi</option><option>Becerril</option><option>La Paz</option><option>Manaure</option><option>San Diego</option><option>Valledupar</option></select></label>
+                        <label class="campo campo-corto" id="nu-jornada-campo"><span>Jornada (estudiantes)</span><select id="nu-jornada"><option value="">Sin registrar</option><option>Mañana</option><option>Tarde</option><option>Sabatino</option><option>Nocturno</option><option>Dominical</option></select></label>
                         <button class="btn btn-primary" onclick="crearUsuario(this)">Crear usuario</button>
                     </div>
                 </section>
@@ -1315,11 +1315,13 @@
                     <div class="form-row">
                         <label class="campo campo-ancho"><span>Buscar</span><input id="adm-buscar" type="search" placeholder="Nombre, documento, teléfono, usuario o correo" autocomplete="off" oninput="renderUsuarios()"></label>
                         <label class="campo campo-corto"><span>Rol</span><select id="adm-filtro-rol" onchange="renderUsuarios()"><option value="">Todos</option><option>Estudiante</option><option>Docente</option><option>Administrador</option></select></label>
+                        <label class="campo campo-ancho"><span>Programa</span><select id="adm-filtro-programa" onchange="renderUsuarios()"><option value="">Todos</option></select></label>
+                        <label class="campo campo-corto"><span>Estado</span><select id="adm-filtro-estado" onchange="renderUsuarios()"><option value="">Todos</option><option value="ACTIVO">Activo</option><option value="INACTIVO_RETIRADO">Inactivo</option></select></label>
                     </div>
                     <p id="adm-conteo" class="texto-sec" aria-live="polite"></p>
                     <div class="table-wrap">
                         <table class="data-table">
-                            <thead><tr><th>Usuario</th><th>Nombre</th><th>Documento</th><th>Teléfono</th><th>Correo</th><th>Rol</th><th>Programa</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+                            <thead><tr><th>Usuario</th><th>Nombre</th><th>Documento</th><th>Teléfono</th><th>Correo</th><th>Rol</th><th>Programa</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead>
                             <tbody id="adm-users"></tbody>
                         </table>
                     </div>
@@ -1366,6 +1368,8 @@
                     <h3>Asignaturas y docentes</h3>
                     <div class="form-row">
                         <label class="campo campo-ancho"><span>Buscar</span><input id="as-buscar" type="search" placeholder="Asignatura, curso o docente" autocomplete="off" oninput="renderAsignaturas()"></label>
+                        <label class="campo campo-ancho"><span>Curso / programa</span><select id="as-filtro-curso" onchange="renderAsignaturas()"><option value="">Todos</option></select></label>
+                        <label class="check-chip"><input type="checkbox" id="as-solo-sin-docente" onchange="renderAsignaturas()"> Sin docente / inactivo</label>
                     </div>
                     <p id="as-conteo" class="texto-sec" aria-live="polite"></p>
                     <div class="table-wrap">
@@ -2167,6 +2171,7 @@ function mallaHtml(p, extra) {
 // ---- Archivos Excel: descargar y subir con la sesión ----
 async function descargarArchivo(url, nombre) {
     const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+    if (res.status === 401 && token) { logout(); throw new Error('Tu sesión expiró, inicia sesión de nuevo'); }
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'No se pudo descargar el archivo');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await res.blob());
@@ -2490,6 +2495,7 @@ async function cargarPagos() {
 async function verRecibo(id) {
     try {
         const res = await fetch(`/api/recibos/${id}.pdf`, { headers: { Authorization: 'Bearer ' + token } });
+        if (res.status === 401 && token) { logout(); throw new Error('Tu sesión expiró, inicia sesión de nuevo'); }
         if (!res.ok) throw new Error('No se pudo abrir el recibo');
         abrirBlobPdf(await res.blob());
     } catch (e) { msg(e.message, false); }
@@ -3266,9 +3272,11 @@ async function cargarAdmin() {
     admEstudiantes = estRes.estudiantes || [];
 
     const { usuarios, programas, periodoActual } = admData;
-    $('na-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(usuarios.filter((u) => u.rol === 'Docente'), (u) => u.nombre_completo);
+    const docentesActivos = usuarios.filter((u) => u.rol === 'Docente' && u.estado_cuenta === 'ACTIVO');
+    $('na-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(docentesActivos, (u) => u.nombre_completo);
     $('na-programa').innerHTML = '<option value="">(general, sin curso)</option>' + opt(programas, nombreCurso);
     $('nu-programa').innerHTML = '<option value="">(sin programa)</option>' + opt(programas, (p) => (p.resolucion ? `${p.nombre} (Res. ${p.resolucion})` : p.nombre));
+    actualizarCamposNuevoUsuario();
     const prevCurso = $('nm-curso').value;
     $('nm-curso').innerHTML = '<option value="">(sin curso, solo asignaturas)</option>' + opt(programas, nombreCurso);
     if (prevCurso && programas.some((p) => String(p.id) === prevCurso)) $('nm-curso').value = prevCurso;
@@ -3296,8 +3304,18 @@ async function cargarAdmin() {
 
     $('adm-cursos').innerHTML = programas.map((p) => `<tr><td>${esc(nombreCurso(p))}<span class="sub">${esc(duracionTexto(p))}</span></td><td>${esc(p.resolucion || 'Curso corto')}</td>
         <td class="num">${p.estudiantes}</td><td class="num">${p.asignaturas}</td></tr>`).join('');
-    const docentes = usuarios.filter((u) => u.rol === 'Docente');
+    const docentes = usuarios.filter((u) => u.rol === 'Docente' && u.estado_cuenta === 'ACTIVO');
     $('ea-docente').innerHTML = '<option value="">(sin docente)</option>' + opt(docentes, (u) => `${u.nombre_completo} (${u.username})`);
+    const prevAsCurso = $('as-filtro-curso')?.value || '';
+    if ($('as-filtro-curso')) {
+        $('as-filtro-curso').innerHTML = '<option value="">Todos</option><option value="__general__">Sin curso (general)</option>' + opt(programas, nombreCurso);
+        if ([...$('as-filtro-curso').options].some((o) => o.value === prevAsCurso)) $('as-filtro-curso').value = prevAsCurso;
+    }
+    const prevAdmProg = $('adm-filtro-programa')?.value || '';
+    if ($('adm-filtro-programa')) {
+        $('adm-filtro-programa').innerHTML = '<option value="">Todos</option><option value="__sin_programa__">Sin programa</option>' + opt(programas, nombreCurso);
+        if ([...$('adm-filtro-programa').options].some((o) => o.value === prevAdmProg)) $('adm-filtro-programa').value = prevAdmProg;
+    }
     const periodos = [...new Set(admMatriculas.map((m) => m.periodo))].sort().reverse();
     const perPrev = $('mt-periodo').value;
     $('mt-periodo').innerHTML = '<option value="">Todos</option>' + periodos.map((x) => `<option>${esc(x)}</option>`).join('');
@@ -3310,16 +3328,27 @@ async function cargarAdmin() {
     renderUsuarios();
 }
 
-const accionAdmin = (btn, url, body) => conCarga(btn, async () => {
-    try { msg((await api(url, { method: 'POST', body })).message); await cargarAdmin(); }
+const accionAdmin = (btn, url, body, onOk) => conCarga(btn, async () => {
+    try { msg((await api(url, { method: 'POST', body })).message); if (onOk) onOk(); await cargarAdmin(); }
     catch (e) { msg(e.message, false); }
 });
 const TIPOS_DOC = ['CC', 'TI', 'CE', 'PPT', 'PA', 'RC'];
+function actualizarCamposNuevoUsuario() {
+    const esEst = $('nu-rol')?.value === 'Estudiante';
+    if ($('nu-programa-campo')) $('nu-programa-campo').hidden = !esEst;
+    if ($('nu-municipio-campo')) $('nu-municipio-campo').hidden = !esEst;
+    if ($('nu-jornada-campo')) $('nu-jornada-campo').hidden = !esEst;
+}
 const crearUsuario = (btn) => accionAdmin(btn, '/api/admin/usuarios', {
     username: $('nu-user').value, nombre_completo: $('nu-nombre').value, email: $('nu-email').value,
     tipo_documento: $('nu-tipo').value, documento: $('nu-doc').value, telefono: $('nu-tel').value,
     password: $('nu-pass').value, rol: $('nu-rol').value, programa_id: $('nu-programa').value || null,
     municipio: $('nu-municipio').value, jornada: $('nu-jornada').value
+}, () => {
+    ['nu-user', 'nu-nombre', 'nu-email', 'nu-tipo', 'nu-doc', 'nu-tel', 'nu-pass', 'nu-programa', 'nu-municipio', 'nu-jornada'].forEach((id) => {
+        if ($(id)) $(id).value = '';
+    });
+    actualizarCamposNuevoUsuario();
 });
 
 // ---- Usuarios: búsqueda y edición ----
@@ -3327,16 +3356,26 @@ function renderUsuarios() {
     const q = sinTildes($('adm-buscar').value).trim();
     const qNum = q.replace(/[^0-9]/g, '');
     const rolF = $('adm-filtro-rol').value;
-    const lista = admData.usuarios.filter((u) => (!rolF || u.rol === rolF) && (!q
-        || sinTildes([u.nombre_completo, u.username, u.email].join(' ')).includes(q)
-        || (qNum.length >= 3 && [u.documento, u.telefono].some((x) => String(x || '').replace(/[^0-9]/g, '').includes(qNum)))));
-    $('adm-conteo').textContent = q || rolF ? `${lista.length} de ${admData.usuarios.length} usuarios` : `${admData.usuarios.length} usuarios`;
+    const progF = $('adm-filtro-programa')?.value || '';
+    const estF = $('adm-filtro-estado')?.value || '';
+    const lista = admData.usuarios.filter((u) =>
+        (!rolF || u.rol === rolF) &&
+        (!estF || u.estado_cuenta === estF) &&
+        (!progF || (progF === '__sin_programa__' ? !u.programa_id : String(u.programa_id || '') === progF)) &&
+        (!q || sinTildes([u.nombre_completo, u.username, u.email].join(' ')).includes(q)
+            || (qNum.length >= 3 && [u.documento, u.telefono].some((x) => String(x || '').replace(/[^0-9]/g, '').includes(qNum)))));
+    $('adm-conteo').textContent = (q || rolF || progF || estF) ? `${lista.length} de ${admData.usuarios.length} usuarios` : `${admData.usuarios.length} usuarios`;
     $('adm-users').innerHTML = lista.length
-        ? lista.map((u) => `<tr><td>${esc(u.username)}</td><td>${esc(u.nombre_completo)}</td>
+        ? lista.map((u) => {
+            const estBadge = u.estado_cuenta === 'INACTIVO_RETIRADO'
+                ? '<span class="est-pago est-INACTIVO_RETIRADO">Inactivo</span>'
+                : '<span class="est-pago est-ACTIVO">Activo</span>';
+            return `<tr><td>${esc(u.username)}</td><td>${esc(u.nombre_completo)}</td>
             <td>${u.documento ? `${esc(u.tipo_documento || '')} ${esc(u.documento)}` : '-'}</td><td>${esc(u.telefono || '-')}</td>
-            <td>${esc(u.email)}</td><td>${esc(u.rol)}</td><td>${esc(u.programa || '-')}</td>
-            <td><div class="acciones-fila"><button type="button" class="btn btn-secondary btn-sm" onclick="editarUsuario(${u.id})" aria-label="Editar a ${esc(u.nombre_completo)}">Editar</button>${u.rol === 'Estudiante' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="irACrearModulos(${u.id})">Módulos</button>` : ''}</div></td></tr>`).join('')
-        : vacio(8, 'Ningún usuario coincide con la búsqueda.');
+            <td>${esc(u.email)}</td><td>${esc(u.rol)}</td><td>${esc(u.programa || '-')}</td><td>${estBadge}</td>
+            <td><div class="acciones-fila"><button type="button" class="btn btn-secondary btn-sm" onclick="editarUsuario(${u.id})" aria-label="Editar a ${esc(u.nombre_completo)}">Editar</button>${u.rol === 'Estudiante' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="irACrearModulos(${u.id})">Módulos</button>` : ''}</div></td></tr>`;
+        }).join('')
+        : vacio(9, 'Ningún usuario coincide con la búsqueda.');
 }
 
 let editandoId = null;
@@ -3360,18 +3399,32 @@ function editarUsuario(id) {
     $('ed-nombre').focus();
 }
 
-const guardarUsuario = (btn) => conCarga(btn, async () => {
-    try {
-        const r = await api('/api/admin/usuarios/' + editandoId, { method: 'PUT', body: {
-            nombre_completo: $('ed-nombre').value, email: $('ed-email').value, tipo_documento: $('ed-tipo').value,
-            documento: $('ed-doc').value, telefono: $('ed-tel').value, programa_id: $('ed-programa').value || null, nueva_clave: $('ed-clave').value,
-            municipio: $('ed-municipio').value, jornada: $('ed-jornada').value
-        } });
-        $('dlg-usuario').close();
-        msg(r.message);
-        await cargarAdmin();
-    } catch (e) { msg(e.message, false); }
-});
+const guardarUsuario = async (btn) => {
+    const u = admData.usuarios.find((x) => x.id === editandoId);
+    const nuevoProg = u?.rol === 'Estudiante' ? ($('ed-programa').value || null) : null;
+    const cambioProg = u?.rol === 'Estudiante' && String(u.programa_id || '') !== String(nuevoProg || '');
+    if (cambioProg) {
+        const ok = await confirmar(
+            'Cambiar programa del estudiante',
+            `<strong>${esc(u.nombre_completo)}</strong> cambiará de programa${u.programa ? ` (actual: <strong>${esc(u.programa)}</strong>)` : ''}.<br>Este cambio quedará registrado en la auditoría de matrículas.`,
+            'Sí, cambiar programa',
+            true
+        );
+        if (!ok) return;
+    }
+    await conCarga(btn, async () => {
+        try {
+            const r = await api('/api/admin/usuarios/' + editandoId, { method: 'PUT', body: {
+                nombre_completo: $('ed-nombre').value, email: $('ed-email').value, tipo_documento: $('ed-tipo').value,
+                documento: $('ed-doc').value, telefono: $('ed-tel').value, programa_id: $('ed-programa').value || null, nueva_clave: $('ed-clave').value,
+                municipio: $('ed-municipio').value, jornada: $('ed-jornada').value
+            } });
+            $('dlg-usuario').close();
+            msg(r.message);
+            await cargarAdmin();
+        } catch (e) { msg(e.message, false); }
+    });
+};
 
 // ---- Usuarios: carga masiva por Excel ----
 let archivoLote = null;
@@ -3452,7 +3505,15 @@ function descargarClavesLote() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const crearAsignatura = (btn) => accionAdmin(btn, '/api/admin/asignaturas', { nombre: $('na-nombre').value, docente_id: $('na-docente').value || null, programa_id: $('na-programa').value || null, nivel: $('na-nivel').value });
+const crearAsignatura = (btn) => accionAdmin(btn, '/api/admin/asignaturas', {
+    nombre: $('na-nombre').value, docente_id: $('na-docente').value || null,
+    programa_id: $('na-programa').value || null, nivel: $('na-nivel').value
+}, () => {
+    if ($('na-nombre')) $('na-nombre').value = '';
+    if ($('na-docente')) $('na-docente').value = '';
+    if ($('na-programa')) $('na-programa').value = '';
+    if ($('na-nivel')) $('na-nivel').value = '1';
+});
 // ---- Buscar estudiantes (matrícula y pagos manuales) ----
 const docTexto = (u) => (u.documento ? `${u.tipo_documento || ''} ${u.documento}`.trim() : '');
 const etiquetaEstudiante = (u) => [u.nombre_completo, docTexto(u) || 'sin documento', u.username].join(' · ');
@@ -3659,8 +3720,8 @@ function verHistorialPersona(id) {
 }
 
 async function cargarPagosPersona() {
-    const d = await api('/api/gerente/cartera');
-    gpPersonas = d.filas || [];
+    const d = await api('/api/admin/estudiantes');
+    gpPersonas = (d.estudiantes || []).map((u) => ({ ...u, nombre: u.nombre_completo }));
     filtrarPagosPersona();
 }
 
@@ -3809,7 +3870,7 @@ function renderCuentas() {
                     : `<button type="button" class="btn btn-secondary btn-sm" onclick="inactivarCuenta(this, ${c.id})">Pasar a inactivo</button>`}
                 <button type="button" class="btn btn-secondary btn-sm" onclick="renovar(this, ${c.id}, '+1m')">+1 Mes</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="renovar(this, ${c.id}, '+6m')">+1 Semestre</button>
-                <input type="date" min="${hoyISO()}" aria-label="Fecha exacta de vencimiento para ${esc(c.nombre)}" onchange="renovar(this, ${c.id}, this.value)">
+                <input type="date" min="${hoyISO()}" value="${esc(c.fecha_vencimiento_acceso || '')}" data-prev="${esc(c.fecha_vencimiento_acceso || '')}" aria-label="Fecha exacta de vencimiento para ${esc(c.nombre)}" onchange="renovar(this, ${c.id}, this.value)">
                </div>`;
         return `<tr>
             <td><strong>${esc(c.nombre)}</strong><span class="celda-sec">${esc(docTexto(c) || 'Sin documento')}</span></td>
@@ -3829,20 +3890,51 @@ async function accionCuenta(btn, url, body) {
     });
 }
 const activarCuenta = (btn, id) => accionCuenta(btn, `/api/gerente/cuentas/${id}/estado`, { estado: 'ACTIVO' });
-const renovar = (btn, id, vigencia) => vigencia && accionCuenta(btn, `/api/gerente/cuentas/${id}/vigencia`, { vigencia });
+async function renovar(btn, id, vigencia) {
+    if (!vigencia) return;
+    const c = cuData?.cuentas?.find((x) => x.id === id);
+    const txtVig = vigencia === '+1m' ? '+1 mes' : vigencia === '+6m' ? '+1 semestre (6 meses)' : `hasta ${fechaCorta(vigencia)}`;
+    const avisoReact = c?.estado_vista === 'INACTIVO_RETIRADO'
+        ? '<br><strong>Atención:</strong> esta cuenta está inactiva y se <strong>reactivará automáticamente</strong>.'
+        : '';
+    const ok = await confirmar(
+        `Renovar vigencia: ${c?.nombre || 'cuenta'}`,
+        `¿Confirmas renovar la vigencia de esta cuenta ${txtVig}?${avisoReact}`,
+        'Sí, renovar'
+    );
+    if (!ok) {
+        if (btn && btn.tagName === 'INPUT') btn.value = btn.dataset.prev || '';
+        return;
+    }
+    await accionCuenta(btn, `/api/gerente/cuentas/${id}/vigencia`, { vigencia });
+}
 
 async function inactivarCuenta(btn, id) {
     const c = cuData.cuentas.find((x) => x.id === id);
     const quien = c.rol === 'Docente' ? 'este profesor' : c.rol === 'Estudiante' ? 'este estudiante' : 'esta persona';
     const grande = ['Docente', 'Estudiante'].includes(c.rol)
         ? `<span class="aviso-grande">¿Seguro que deseas desactivar a ${quien}? ${esc(c.nombre)} ya no podrá entrar al portal de CEPDECO.</span>` : '';
+    const avisoDocente = c.rol === 'Docente' && c.asignaturas_count > 0
+        ? `<div class="mat-alerta" style="margin:8px 0 12px;">Este docente tiene <strong>${c.asignaturas_count} asignatura(s)</strong> asignada(s)${c.detalle ? ` (${esc(c.detalle)})` : ''} que quedarán con docente inactivo hasta reasignarlas.</div>` : '';
     const ok = await confirmar(`Pasar a inactivo: ${c.nombre}`,
-        `${grande}${esc(c.rol)} · ${esc(docTexto(c) || 'sin documento')}<br><br>
+        `${grande}${avisoDocente}${esc(c.rol)} · ${esc(docTexto(c) || 'sin documento')}<br><br>
          <label class="campo"><span>Motivo</span><select id="cf-motivo">${MOTIVOS_INACTIVO
              .filter((m) => (m === 'Fin de contrato docente' ? c.rol === 'Docente' : m !== 'Graduado' || c.rol === 'Estudiante'))
              .map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>`,
-        'Sí, pasar a inactivo');
-    if (ok) accionCuenta(btn, `/api/gerente/cuentas/${id}/estado`, { estado: 'INACTIVO_RETIRADO', motivo: $('cf-motivo').value });
+        'Sí, pasar a inactivo', true);
+    if (!ok) return;
+    const motivo = $('cf-motivo').value;
+    if (motivo === 'Graduado') {
+        const okGrad = await confirmar(
+            `Confirmar graduación de ${c.nombre}`,
+            `Marcar a <strong>${esc(c.nombre)}</strong> como <strong>Graduado</strong> habilita la generación de su <strong>certificado de culminación gratuito</strong> en el portal.<br>Confirma solo si ya cumplió su malla y está a Paz y Salvo.`,
+            'Sí, confirmar Graduado',
+            true
+        );
+        if (!okGrad) return;
+        return accionCuenta(btn, `/api/gerente/cuentas/${id}/estado`, { estado: 'INACTIVO_RETIRADO', motivo, confirmar_graduado: true });
+    }
+    accionCuenta(btn, `/api/gerente/cuentas/${id}/estado`, { estado: 'INACTIVO_RETIRADO', motivo });
 }
 
 // ---- Secretaría / Admin: pagos de matrícula ----
@@ -3868,8 +3960,15 @@ function verSinModulosEnAbonos() {
 }
 
 async function cargarAbonos() {
-    abData = await api('/api/gerente/cartera');
-    if (!$('ab-desde').value) { const d = new Date(); $('ab-desde').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+    const d = await api('/api/admin/estudiantes');
+    abData = {
+        filas: (d.estudiantes || []).map((u) => ({
+            ...u,
+            nombre: u.nombre_completo,
+            tiene_cobros: Boolean(u.tiene_modulos)
+        }))
+    };
+    if (!$('ab-desde').value) { const dHoy = new Date(); $('ab-desde').value = `${dHoy.getFullYear()}-${String(dHoy.getMonth() + 1).padStart(2, '0')}`; }
     filtrarAbonos();
 }
 function filtrarAbonos() {
@@ -3963,9 +4062,22 @@ async function eliminarModulo(btn, modId) {
 async function crearModulos(btn) {
     const id = $('ab-est').value;
     if (!id) return msg('Elige un estudiante', false);
+    const cant = parseInt($('ab-cant').value, 10);
+    const valor = Number($('ab-valor').value);
+    const desde = $('ab-desde').value;
+    if (!(cant >= 1 && cant <= 24)) return msg('Indica cuántos módulos (1 a 24)', false);
+    if (!(valor > 0)) return msg('El valor por módulo debe ser mayor a 0', false);
+    if (!desde) return msg('Elige el mes inicial', false);
+    const f = abData?.filas?.find((x) => String(x.id) === id);
+    const ok = await confirmar(
+        'Confirmar creación de módulos',
+        `¿Crear <strong>${cant} módulo(s)</strong> de <strong>${COP(valor)}</strong> cada uno (total ${COP(cant * valor)}) desde <strong>${esc(desde)}</strong> para <strong>${esc(f?.nombre || 'este estudiante')}</strong>?`,
+        'Sí, crear módulos'
+    );
+    if (!ok) return;
     await conCarga(btn, async () => {
         try {
-            const r = await api(`/api/estudiantes/${id}/modulos`, { method: 'POST', body: { modulos: $('ab-cant').value, desde: $('ab-desde').value, dia_pago: $('ab-dia').value, valor: $('ab-valor').value } });
+            const r = await api(`/api/estudiantes/${id}/modulos`, { method: 'POST', body: { modulos: cant, desde, dia_pago: $('ab-dia').value, valor } });
             msg(r.message); await cargarAbonos();
         } catch (e) { msg(e.message, false); }
     });
@@ -4049,12 +4161,28 @@ function confirmar(titulo, html, boton, peligro = false) {
 let admMatriculas = [];
 function renderAsignaturas() {
     const q = sinTildes($('as-buscar').value).trim();
-    const lista = admData.asignaturas.filter((a) => !q || sinTildes([a.nombre, cursosDe(a), a.docente].join(' ')).includes(q));
-    $('as-conteo').textContent = q ? `${lista.length} de ${admData.asignaturas.length} asignaturas` : `${admData.asignaturas.length} asignaturas`;
+    const cursoF = $('as-filtro-curso')?.value || '';
+    const soloSinDoc = Boolean($('as-solo-sin-docente')?.checked);
+    const lista = admData.asignaturas.filter((a) => {
+        if (cursoF === '__general__' && a.programas.length) return false;
+        if (cursoF && cursoF !== '__general__' && !a.programas.some((x) => String(x.id) === cursoF)) return false;
+        const docInactivo = a.docente && a.docente_estado && a.docente_estado !== 'ACTIVO';
+        if (soloSinDoc && a.docente && !docInactivo) return false;
+        return !q || sinTildes([a.nombre, cursosDe(a), a.docente].join(' ')).includes(q);
+    });
+    $('as-conteo').textContent = (q || cursoF || soloSinDoc) ? `${lista.length} de ${admData.asignaturas.length} asignaturas` : `${admData.asignaturas.length} asignaturas`;
     $('adm-asignaturas').innerHTML = lista.length
-        ? lista.map((a) => `<tr><td>${esc(a.nombre)}</td><td>${esc(cursosDe(a) || 'Sin curso')}</td>
-            <td>${a.docente ? esc(a.docente) : '<span class="texto-cambios con-error">Sin docente</span>'}</td><td class="num">${a.estudiantes ?? '-'}</td>
-            <td><button type="button" class="btn btn-secondary btn-sm" onclick="editarAsignatura(${a.id})" aria-label="Editar ${esc(a.nombre)}">Editar</button></td></tr>`).join('')
+        ? lista.map((a) => {
+            const docInactivo = a.docente && a.docente_estado && a.docente_estado !== 'ACTIVO';
+            const docHtml = !a.docente
+                ? '<span class="texto-cambios con-error">Sin docente</span>'
+                : docInactivo
+                    ? `${esc(a.docente)} <span class="badge-status status-failed">Inactivo</span>`
+                    : esc(a.docente);
+            return `<tr><td>${esc(a.nombre)}</td><td>${esc(cursosDe(a) || 'Sin curso')}</td>
+            <td>${docHtml}</td><td class="num">${a.estudiantes ?? '-'}</td>
+            <td><button type="button" class="btn btn-secondary btn-sm" onclick="editarAsignatura(${a.id})" aria-label="Editar ${esc(a.nombre)}">Editar</button></td></tr>`;
+        }).join('')
         : vacio(5, 'Ninguna asignatura coincide con la búsqueda.');
 }
 
@@ -4078,10 +4206,22 @@ function editarAsignatura(id) {
     const a = admData.asignaturas.find((x) => x.id === id);
     if (!a) return;
     editandoAsig = id;
-    $('ea-sub').textContent = `${a.estudiantes ?? 0} estudiante(s) matriculado(s)`;
+    const selDoc = $('ea-docente');
+    selDoc.querySelectorAll('option[data-inactivo]').forEach((o) => o.remove());
+    const docInactivo = a.docente_id && a.docente_estado && a.docente_estado !== 'ACTIVO';
+    if (docInactivo) {
+        const optInac = document.createElement('option');
+        optInac.value = String(a.docente_id);
+        optInac.dataset.inactivo = '1';
+        optInac.textContent = `${a.docente} (Inactivo)`;
+        selDoc.appendChild(optInac);
+    }
+    $('ea-sub').textContent = docInactivo
+        ? `${a.estudiantes ?? 0} estudiante(s) matriculado(s) · Docente actual inactivo (${a.docente}): elige un docente activo o deja sin docente`
+        : `${a.estudiantes ?? 0} estudiante(s) matriculado(s)`;
     $('ea-nombre').value = a.nombre;
     $('ea-cursos').textContent = a.programas.length ? `Cursos: ${cursosDe(a)}` : 'Sin curso asignado';
-    $('ea-docente').value = a.docente_id || '';
+    selDoc.value = a.docente_id ? String(a.docente_id) : '';
     $('dlg-asig').showModal();
     $('ea-nombre').focus();
 }
