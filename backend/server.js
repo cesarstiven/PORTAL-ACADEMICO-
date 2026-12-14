@@ -2121,8 +2121,11 @@ async function estadoMatricula(estudianteId) {
     const pagos = (await db.query(
         `SELECT t.id, t.monto, t.medio, t.estado, t.nota, t.created_at, t.datos_epayco->>'x_ref_payco' AS ref_epayco,
                 u.nombre_completo AS registrado_por,
-                (SELECT string_agg(cm.concepto, ', ' ORDER BY cm.fecha_limite_pago) FROM abonos_matricula a
-                   JOIN cartera_matriculas cm ON cm.id = a.cartera_id WHERE a.transaccion_id = t.id) AS aplicado_a
+                COALESCE(
+                    (SELECT string_agg(cm.concepto, ', ' ORDER BY cm.fecha_limite_pago) FROM abonos_matricula a
+                       JOIN cartera_matriculas cm ON cm.id = a.cartera_id WHERE a.transaccion_id = t.id),
+                    (SELECT string_agg(x->>'concepto', ', ') FROM jsonb_array_elements(COALESCE(t.detalle_anulado, '[]'::jsonb)) x)
+                ) AS aplicado_a
          FROM transacciones t LEFT JOIN usuarios u ON u.id = t.registrado_por
          WHERE t.usuario_id = $1 AND t.tipo = 'MATRICULA' AND t.estado IN ('ACCEPTED', 'ANULADO')
          ORDER BY t.created_at DESC, t.id DESC`, [estudianteId]
@@ -2185,7 +2188,19 @@ app.post('/api/estudiantes/:id/modulos', auth, rol('Administrador'), async (req,
     const mallaMes = porMes ? new Map((await db.query(
         `SELECT pa.nivel, a.nombre FROM programa_asignaturas pa JOIN asignaturas a ON a.id = pa.asignatura_id WHERE pa.programa_id = $1`,
         [uEst.programa_id])).rows.map((x) => [x.nivel, x.nombre])) : null;
-    const desdeModulo = parseInt(b.desde_modulo ?? 1, 10) || 1;
+    let desdeModulo = parseInt(b.desde_modulo, 10);
+    if (!Number.isInteger(desdeModulo) || desdeModulo < 1) {
+        const prevRows = (await db.query(
+            'SELECT concepto FROM cartera_matriculas WHERE estudiante_id = $1',
+            [id]
+        )).rows;
+        let maxMes = 0;
+        for (const row of prevRows) {
+            const mNum = String(row.concepto || '').match(/^Mes\s+(\d+):/i);
+            if (mNum) maxMes = Math.max(maxMes, parseInt(mNum[1], 10));
+        }
+        desdeModulo = Math.max(maxMes, prevRows.length) + 1;
+    }
     const creados = await conTransaccion(async (cli) => {
         let count = 0;
         let [y, m] = desde.split('-').map(Number);
@@ -2207,6 +2222,73 @@ app.post('/api/estudiantes/:id/modulos', auth, rol('Administrador'), async (req,
         return count;
     });
     res.json({ success: true, message: creados ? `${creados} módulo${creados === 1 ? '' : 's'} creado${creados === 1 ? '' : 's'}` : 'Esos módulos ya existían' });
+});
+
+// Admin: editar valor o fecha límite de un módulo solo si tiene $0 abonado
+app.patch('/api/modulos/:id', auth, rol('Administrador'), async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Módulo inválido');
+    const b = req.body || {};
+    const tieneValor = b.valor !== undefined || b.valor_total !== undefined;
+    const tieneFecha = b.fecha_limite_pago !== undefined;
+    if (!tieneValor && !tieneFecha) throw httpError(400, 'Indica el nuevo valor o fecha límite');
+
+    let nuevoValor = null;
+    if (tieneValor) {
+        nuevoValor = Number(b.valor ?? b.valor_total);
+        if (!Number.isFinite(nuevoValor) || nuevoValor <= 0 || nuevoValor > 10000000) {
+            throw httpError(400, 'El valor del módulo no es válido');
+        }
+    }
+    let nuevaFecha = null;
+    if (tieneFecha) {
+        nuevaFecha = String(b.fecha_limite_pago || '').trim();
+        if (!fechaValida(nuevaFecha)) throw httpError(400, 'Fecha límite inválida (usa YYYY-MM-DD)');
+    }
+
+    let modulo;
+    try {
+        modulo = await conTransaccion(async (cli) => {
+            const mod = (await cli.query('SELECT id, concepto FROM cartera_matriculas WHERE id = $1 FOR UPDATE', [id])).rows[0];
+            if (!mod) throw httpError(404, 'Módulo no encontrado');
+            const abonado = Number((await cli.query('SELECT COALESCE(SUM(monto), 0) AS abonado FROM abonos_matricula WHERE cartera_id = $1', [id])).rows[0].abonado);
+            if (abonado > 0) throw httpError(409, 'No se puede editar un módulo que ya tiene abonos registrados');
+            const upd = await cli.query(
+                `UPDATE cartera_matriculas
+                 SET valor_total = COALESCE($2, valor_total),
+                     fecha_limite_pago = COALESCE($3::date, fecha_limite_pago)
+                 WHERE id = $1
+                 RETURNING id, concepto, valor_total, fecha_limite_pago::text AS fecha_limite_pago`,
+                [id, nuevoValor, nuevaFecha]
+            );
+            return upd.rows[0];
+        });
+    } catch (e) {
+        if (e.code === '23503') throw httpError(409, 'No se puede modificar un módulo con registros asociados');
+        throw e;
+    }
+    res.json({ success: true, message: 'Módulo actualizado', modulo: { ...modulo, valor_total: Number(modulo.valor_total) } });
+});
+
+// Admin: eliminar un módulo solo si tiene $0 abonado
+app.delete('/api/modulos/:id', auth, rol('Administrador'), async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Módulo inválido');
+    let concepto;
+    try {
+        concepto = await conTransaccion(async (cli) => {
+            const mod = (await cli.query('SELECT id, concepto FROM cartera_matriculas WHERE id = $1 FOR UPDATE', [id])).rows[0];
+            if (!mod) throw httpError(404, 'Módulo no encontrado');
+            const abonado = Number((await cli.query('SELECT COALESCE(SUM(monto), 0) AS abonado FROM abonos_matricula WHERE cartera_id = $1', [id])).rows[0].abonado);
+            if (abonado > 0) throw httpError(409, 'No se puede eliminar un módulo que ya tiene abonos registrados');
+            await cli.query('DELETE FROM cartera_matriculas WHERE id = $1', [id]);
+            return mod.concepto;
+        });
+    } catch (e) {
+        if (e.code === '23503') throw httpError(409, 'No se puede eliminar un módulo con registros asociados');
+        throw e;
+    }
+    res.json({ success: true, message: `Módulo "${concepto}" eliminado` });
 });
 
 // Estado de matrícula de un estudiante (Administrador)
@@ -2242,10 +2324,14 @@ app.get('/api/gerente/personas/:id/pagos', auth, rol('Administrador'), async (re
                     t.datos_epayco->>'x_franchise' AS franquicia,
                     u.nombre_completo AS registrado_por,
                     cert.codigo_verificacion AS certificado_codigo,
-                    (SELECT string_agg(cm.concepto, ', ' ORDER BY cm.fecha_limite_pago, cm.id)
-                     FROM abonos_matricula a
-                     JOIN cartera_matriculas cm ON cm.id = a.cartera_id
-                     WHERE a.transaccion_id = t.id) AS aplicado_a
+                    COALESCE(
+                        (SELECT string_agg(cm.concepto, ', ' ORDER BY cm.fecha_limite_pago, cm.id)
+                         FROM abonos_matricula a
+                         JOIN cartera_matriculas cm ON cm.id = a.cartera_id
+                         WHERE a.transaccion_id = t.id),
+                        (SELECT string_agg(x->>'concepto', ', ')
+                         FROM jsonb_array_elements(COALESCE(t.detalle_anulado, '[]'::jsonb)) x)
+                    ) AS aplicado_a
              FROM transacciones t
              LEFT JOIN usuarios u ON u.id = t.registrado_por
              LEFT JOIN certificados cert ON cert.transaccion_id = t.id
@@ -2288,48 +2374,108 @@ const MEDIOS_CAJA = ['Efectivo', 'Transferencia', 'Nequi', 'Consignación'];
 app.post('/api/estudiantes/:id/pagos', auth, rol('Administrador'), async (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Estudiante inválido');
+    const idemKey = String(req.get('idempotency-key') || '').trim() || null;
+    if (idemKey && idemKey.length > 100) throw httpError(400, 'Idempotency-Key demasiado largo (máximo 100 caracteres)');
     const b = req.body || {};
     const monto = Math.round(Number(b.monto) * 100) / 100;
     const medio = String(b.medio || '');
     const nota = String(b.nota || '').trim().slice(0, 120) || null;
     if (!Number.isFinite(monto) || monto <= 0) throw httpError(400, 'El pago debe ser mayor que 0');
     if (!MEDIOS_CAJA.includes(medio)) throw httpError(400, 'Elige el medio de pago');
-    const { saldo, recibo } = await conTransaccion(async (cli) => {
-        const cobros = (await cli.query(
-            `SELECT cm.id,
-                    cm.valor_total - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a WHERE a.cartera_id = cm.id), 0) AS saldo
-             FROM cartera_matriculas cm
-             WHERE cm.estudiante_id = $1
-             ORDER BY cm.fecha_limite_pago, cm.id
-             FOR UPDATE`,
-            [id]
-        )).rows;
-        const s = Math.round(cobros.reduce((acc, c) => acc + Math.max(0, Number(c.saldo)), 0) * 100) / 100;
-        if (s <= 0) throw httpError(400, 'Este estudiante no tiene módulos pendientes');
-        if (monto > s) throw httpError(400, `El pago supera lo que debe (${s.toLocaleString('es-CO')})`);
-        const t = await cli.query(
-            `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado, tipo, medio, registrado_por, nota)
-             VALUES ($1, $2, $3, 'COP', 'ACCEPTED', 'MATRICULA', $4, $5, $6) RETURNING id`,
-            [`CAJA-${Date.now()}-${id}-${crypto.randomBytes(2).toString('hex')}`, id, monto, medio, req.user.id, nota]
-        );
-        await repartirPago(cli, id, t.rows[0].id, monto);
-        return { saldo: s, recibo: t.rows[0].id };
-    });
+    let saldo, recibo, duplicado;
+    try {
+        ({ saldo, recibo, duplicado } = await conTransaccion(async (cli) => {
+            if (idemKey) {
+                const previa = (await cli.query(`SELECT id, usuario_id FROM transacciones WHERE idempotency_key = $1`, [idemKey])).rows[0];
+                if (previa) {
+                    if (previa.usuario_id !== id) throw httpError(409, 'Esta clave de idempotencia ya fue usada para otro estudiante');
+                    return { saldo: null, recibo: previa.id, duplicado: true };
+                }
+            }
+            const cobros = (await cli.query(
+                `SELECT cm.id,
+                        cm.valor_total - COALESCE((SELECT SUM(a.monto) FROM abonos_matricula a WHERE a.cartera_id = cm.id), 0) AS saldo
+                 FROM cartera_matriculas cm
+                 WHERE cm.estudiante_id = $1
+                 ORDER BY cm.fecha_limite_pago, cm.id
+                 FOR UPDATE`,
+                [id]
+            )).rows;
+            const s = Math.round(cobros.reduce((acc, c) => acc + Math.max(0, Number(c.saldo)), 0) * 100) / 100;
+            if (s <= 0) throw httpError(400, 'Este estudiante no tiene módulos pendientes');
+            if (monto > s) throw httpError(400, `El pago supera lo que debe (${s.toLocaleString('es-CO')})`);
+            const t = await cli.query(
+                `INSERT INTO transacciones (referencia_pago, usuario_id, monto, moneda, estado, tipo, medio, registrado_por, nota, idempotency_key)
+                 VALUES ($1, $2, $3, 'COP', 'ACCEPTED', 'MATRICULA', $4, $5, $6, $7) RETURNING id`,
+                [`CAJA-${Date.now()}-${id}-${crypto.randomBytes(2).toString('hex')}`, id, monto, medio, req.user.id, nota, idemKey]
+            );
+            await repartirPago(cli, id, t.rows[0].id, monto);
+            return { saldo: s, recibo: t.rows[0].id, duplicado: false };
+        }));
+    } catch (e) {
+        if (e.code === '23505' && idemKey) {
+            const previa = (await db.query(`SELECT id, usuario_id FROM transacciones WHERE idempotency_key = $1`, [idemKey])).rows[0];
+            if (previa) {
+                if (previa.usuario_id !== id) throw httpError(409, 'Esta clave de idempotencia ya fue usada para otro estudiante');
+                res.setHeader('Idempotent-Replayed', 'true');
+                return res.json({ success: true, message: 'Pago ya registrado (idempotente)', recibo: previa.id, idempotent: true });
+            }
+        }
+        throw e;
+    }
+    if (duplicado) {
+        res.setHeader('Idempotent-Replayed', 'true');
+        return res.json({ success: true, message: 'Pago ya registrado (idempotente)', recibo, idempotent: true });
+    }
     res.json({ success: true, message: monto === saldo ? 'Pago registrado: queda a Paz y Salvo' : 'Pago registrado', recibo });
 });
 
 // Solo el Administrador anula un pago de secretaría mal registrado. Los pagos en línea (ePayco) no se anulan aquí.
 app.delete('/api/pagos/:id', auth, rol('Administrador'), async (req, res) => {
-    const id = parseInt(req.params.id, 10) || 0;
-    await conTransaccion(async (cli) => {
-        const t = (await cli.query(`SELECT medio, estado, tipo FROM transacciones WHERE id = $1 FOR UPDATE`, [id])).rows[0];
-        if (!t || t.tipo !== 'MATRICULA' || t.estado !== 'ACCEPTED') throw httpError(404, 'No se encontró ese pago');
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Pago inválido');
+    const motivo = String(req.body?.motivo ?? '').trim().replace(/\s+/g, ' ');
+    if (motivo.length < 3 || motivo.length > 300) {
+        throw httpError(400, 'El motivo de anulación es obligatorio (entre 3 y 300 caracteres)');
+    }
+    const { certificadoRevocado } = await conTransaccion(async (cli) => {
+        const t = (await cli.query(`SELECT id, usuario_id, medio, estado, tipo FROM transacciones WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+        if (!t || t.tipo !== 'MATRICULA') throw httpError(404, 'No se encontró ese pago');
+        if (t.estado === 'ANULADO') throw httpError(409, 'Este pago ya fue anulado previamente');
+        if (t.estado !== 'ACCEPTED') throw httpError(404, 'No se encontró ese pago');
         if (t.medio === 'ePayco') throw httpError(400, 'Los pagos en línea no se anulan desde el portal');
+
+        const detalleRes = await cli.query(
+            `SELECT cm.concepto, a.monto
+             FROM abonos_matricula a
+             JOIN cartera_matriculas cm ON cm.id = a.cartera_id
+             WHERE a.transaccion_id = $1
+             ORDER BY cm.fecha_limite_pago, cm.id`,
+            [id]
+        );
+        const detalleJson = JSON.stringify(detalleRes.rows.map((r) => ({ concepto: r.concepto, monto: Number(r.monto) })));
+
         await cli.query('DELETE FROM abonos_matricula WHERE transaccion_id = $1', [id]);
-        await cli.query(`UPDATE transacciones SET estado = 'ANULADO', updated_at = CURRENT_TIMESTAMP WHERE id = $1`, [id]);
+        await cli.query(
+            `UPDATE transacciones
+             SET estado = 'ANULADO', anulado_por = $2, motivo_anulacion = $3, detalle_anulado = $4::jsonb, updated_at = CURRENT_TIMESTAMP
+             WHERE id = $1`,
+            [id, req.user.id, motivo, detalleJson]
+        );
+        const revRes = await cli.query(
+            `UPDATE certificados SET activo = FALSE WHERE usuario_id = $1 AND activo = TRUE RETURNING id`,
+            [t.usuario_id]
+        );
+        return { certificadoRevocado: revRes.rowCount > 0 };
     });
-    console.log(`[Pagos] ${req.user.username} anuló el pago ${id}`);
-    res.json({ success: true, message: 'Pago anulado' });
+    console.log(`[Pagos] ${req.user.username} anuló el pago ${id} (certificado_revocado=${certificadoRevocado})`);
+    res.json({
+        success: true,
+        certificado_revocado: certificadoRevocado,
+        message: certificadoRevocado
+            ? 'Pago anulado. El certificado activo del estudiante fue revocado automáticamente.'
+            : 'Pago anulado'
+    });
 });
 
 // Estudiante: sus módulos, lo que debe y cuánto puede pagar
@@ -2346,10 +2492,11 @@ app.get('/api/recibos/:id.pdf', auth, async (req, res) => {
     )).rows[0];
     const puede = t && (t.usuario_id === req.user.id || req.user.rol === 'Administrador');
     if (!puede || !['ACCEPTED', 'ANULADO'].includes(t.estado)) throw httpError(404, 'Recibo no encontrado');
-    const aplicado = (await db.query(
+    const aplicadoRows = (await db.query(
         `SELECT cm.concepto, a.monto FROM abonos_matricula a JOIN cartera_matriculas cm ON cm.id = a.cartera_id
          WHERE a.transaccion_id = $1 ORDER BY cm.fecha_limite_pago`, [t.id]
     )).rows;
+    const aplicado = aplicadoRows.length ? aplicadoRows : (Array.isArray(t.detalle_anulado) ? t.detalle_anulado : []);
     const e = t.datos_epayco || {};
     const peso = (v) => '$ ' + Math.round(Number(v)).toLocaleString('es-CO');
     const doc = new PDFDocument({ size: 'LETTER', margin: 60 });
@@ -2380,6 +2527,7 @@ app.get('/api/recibos/:id.pdf', auth, async (req, res) => {
         if (t.nota) fila('Nota', t.nota);
     }
     fila('Referencia interna', t.referencia_pago);
+    if (t.estado === 'ANULADO' && t.motivo_anulacion) fila('Motivo anulación', t.motivo_anulacion);
     if (aplicado.length) {
         doc.moveDown(1).fontSize(11).fillColor('#1b2330').text('Aplicado a', 60);
         aplicado.forEach((a) => doc.fontSize(10).fillColor('#46505f').text(`• ${a.concepto}: ${peso(a.monto)}`, 70));

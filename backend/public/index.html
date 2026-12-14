@@ -1469,6 +1469,38 @@
                 </form>
             </dialog>
 
+            <!-- Editar módulo con $0 abonado -->
+            <dialog id="dlg-modulo" class="dialogo" aria-labelledby="em-titulo">
+                <form onsubmit="event.preventDefault(); guardarModulo($('em-guardar'));">
+                    <h3 id="em-titulo">Editar módulo</h3>
+                    <p id="em-sub" class="texto-sec"></p>
+                    <div class="form-row">
+                        <label class="campo"><span>Valor (COP)</span><input id="em-valor" type="number" min="1" step="1000" required inputmode="numeric"></label>
+                        <label class="campo"><span>Fecha límite de pago</span><input id="em-fecha" type="date" required></label>
+                    </div>
+                    <div class="barra-acciones" style="margin-top: 16px;">
+                        <button type="submit" class="btn btn-primary" id="em-guardar">Guardar cambios</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="$('dlg-modulo').close()">Cancelar</button>
+                    </div>
+                </form>
+            </dialog>
+
+            <!-- Anular pago de Secretaría con motivo obligatorio -->
+            <dialog id="dlg-anular-pago" class="dialogo peligro" aria-labelledby="ap-titulo">
+                <form onsubmit="event.preventDefault(); confirmarAnularPago($('ap-confirmar'));">
+                    <h3 id="ap-titulo">Anular pago</h3>
+                    <p id="ap-info" style="margin: 8px 0 14px;"></p>
+                    <label class="campo">
+                        <span>Motivo de anulación (obligatorio, 3 a 300 caracteres)</span>
+                        <input id="ap-motivo" type="text" minlength="3" maxlength="300" required autocomplete="off" placeholder="Ej. Valor o estudiante digitado por error">
+                    </label>
+                    <div class="barra-acciones" style="margin-top: 16px;">
+                        <button type="submit" class="btn btn-danger" id="ap-confirmar">Sí, anular pago</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="$('dlg-anular-pago').close()">Cancelar</button>
+                    </div>
+                </form>
+            </dialog>
+
             <!-- Administración: matrículas -->
             <div id="sec-adm-matriculas" class="section-view">
                 <h2>Matrículas</h2>
@@ -1507,6 +1539,7 @@
                         <div class="barra-acciones" style="margin-top: 12px;">
                             <button type="button" class="btn btn-secondary btn-sm" onclick="marcarReprobadas()">Marcar reprobadas</button>
                             <button type="button" class="btn btn-secondary btn-sm" onclick="limpiarSeleccionMalla()">Limpiar selección</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="nm-btn-modulos" onclick="irACrearModulos($('nm-est').value)">Crear / ver módulos</button>
                             <button type="button" class="btn btn-primary" id="nm-btn-matricular" onclick="matricularSeleccionadas(this)">Matricular seleccionadas (0)</button>
                         </div>
                         <div id="nm-malla" style="margin-top: 12px;"></div>
@@ -1607,6 +1640,7 @@
                     <label class="campo"><span>Buscar</span><input id="car-buscar" type="search" placeholder="Nombre o documento" autocomplete="off" oninput="renderCartera()"></label>
                     <label class="check-chip"><input type="checkbox" id="car-alerta" onchange="renderCartera()"> En alerta de deserción</label>
                 </div>
+                <div id="car-sin-modulos" class="mat-alerta" hidden></div>
                 <div class="kpis" id="car-kpis" aria-live="polite"></div>
                 <div class="graficas">
                     <figure class="grafica"><h3>Estado de matrículas</h3><div class="lienzo"><canvas id="g-estados" role="img" aria-label="Gráfica de estado de matrículas"></canvas></div></figure>
@@ -1694,6 +1728,7 @@
                 <div class="form-row">
                     <label class="campo"><span>Buscar estudiante</span><input id="ab-buscar" type="search" placeholder="Nombre o documento" autocomplete="off" oninput="filtrarAbonos()"></label>
                     <label class="campo campo-ancho"><span>Estudiante</span><select id="ab-est" onchange="mostrarAbono()"></select></label>
+                    <label class="check-chip"><input type="checkbox" id="ab-solo-sin-modulos" onchange="filtrarAbonos()"> Solo sin módulos (<span id="ab-sin-modulos-count">0</span>)</label>
                 </div>
                 <div class="resumen-abono kpis" id="ab-resumen"></div>
                 <section class="bloque">
@@ -1710,7 +1745,7 @@
                     <h3>Módulos</h3>
                     <div class="table-wrap">
                         <table class="data-table">
-                            <thead><tr><th>Módulo</th><th class="num">Valor</th><th class="num">Falta</th><th>Fecha límite</th></tr></thead>
+                            <thead><tr><th>Módulo</th><th class="num">Valor</th><th class="num">Falta</th><th>Fecha límite</th><th><span class="sr-only">Acciones</span></th></tr></thead>
                             <tbody id="ab-cobros"></tbody>
                         </table>
                     </div>
@@ -2825,12 +2860,15 @@ function sincronizarTarjetaMalla(cb) {
 function actualizarContadorMalla() {
     const sel = document.querySelectorAll('#nm-malla input[type="checkbox"]:checked:not(:disabled)').length;
     const btn = $('nm-btn-matricular');
-    if (!btn) return;
-    btn.textContent = `Matricular seleccionadas (${sel})`;
-    const est = nmContexto?.estudiante;
-    const perAbierto = periodoEstaAbierto($('nm-periodo')?.value);
-    const estActivo = est && est.estado_cuenta === 'ACTIVO' && est.estado_academico === 'ACTIVO';
-    btn.disabled = !perAbierto || !estActivo;
+    if (btn) {
+        btn.textContent = `Matricular seleccionadas (${sel})`;
+        const est = nmContexto?.estudiante;
+        const perAbierto = periodoEstaAbierto($('nm-periodo')?.value);
+        const estActivo = est && est.estado_cuenta === 'ACTIVO' && est.estado_academico === 'ACTIVO';
+        btn.disabled = !perAbierto || !estActivo;
+    }
+    const btnMod = $('nm-btn-modulos');
+    if (btnMod) btnMod.disabled = !Boolean($('nm-est')?.value);
 }
 
 function marcarBloqueMalla(nivel) {
@@ -2911,7 +2949,7 @@ async function matricularSeleccionadas(btn) {
                     actualizar_programa: quiereCambiarPrograma
                 }
             });
-            msg(r.message);
+            msg(`${r.message} · Si aún no tiene cobros, usa "Crear / ver módulos".`);
             await cargarAdmin();
         } catch (e) {
             msg(e.message, false);
@@ -3297,7 +3335,7 @@ function renderUsuarios() {
         ? lista.map((u) => `<tr><td>${esc(u.username)}</td><td>${esc(u.nombre_completo)}</td>
             <td>${u.documento ? `${esc(u.tipo_documento || '')} ${esc(u.documento)}` : '-'}</td><td>${esc(u.telefono || '-')}</td>
             <td>${esc(u.email)}</td><td>${esc(u.rol)}</td><td>${esc(u.programa || '-')}</td>
-            <td><button type="button" class="btn btn-secondary btn-sm" onclick="editarUsuario(${u.id})" aria-label="Editar a ${esc(u.nombre_completo)}">Editar</button></td></tr>`).join('')
+            <td><div class="acciones-fila"><button type="button" class="btn btn-secondary btn-sm" onclick="editarUsuario(${u.id})" aria-label="Editar a ${esc(u.nombre_completo)}">Editar</button>${u.rol === 'Estudiante' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="irACrearModulos(${u.id})">Módulos</button>` : ''}</div></td></tr>`).join('')
         : vacio(8, 'Ningún usuario coincide con la búsqueda.');
 }
 
@@ -3506,6 +3544,17 @@ function mensajeWhatsApp(f) {
 }
 
 function renderCartera() {
+    const sinModulos = (carData?.filas || []).filter((f) => !f.tiene_cobros && f.estado_academico === 'ACTIVO');
+    const avisoSinMod = $('car-sin-modulos');
+    if (avisoSinMod) {
+        if (sinModulos.length) {
+            avisoSinMod.innerHTML = `Hay <strong>${sinModulos.length}</strong> estudiante${sinModulos.length === 1 ? '' : 's'} activo${sinModulos.length === 1 ? '' : 's'} sin módulos de cobro exigibles (no figuran en las gráficas de cartera). <button type="button" class="btn btn-secondary btn-sm" style="margin-left:10px" onclick="verSinModulosEnAbonos()">Ver en Pagos de matrícula</button>`;
+            avisoSinMod.hidden = false;
+        } else {
+            avisoSinMod.hidden = true;
+            avisoSinMod.innerHTML = '';
+        }
+    }
     const filas = filasCartera();
     const total = filas.reduce((s, f) => s + f.valor_total, 0);
     const pagado = filas.reduce((s, f) => s + f.pagado, 0);
@@ -3697,6 +3746,8 @@ function renderPagosPersona() {
         const regTxt = p.registrado_por ? esc(p.registrado_por) : (esManual ? esc(p.ref_epayco.replace(/^MANUAL-/, '')) : (p.medio === 'ePayco' ? 'ePayco en línea' : '-'));
         const rec = ['ACCEPTED', 'ANULADO'].includes(p.estado)
             ? `<button type="button" class="btn btn-secondary btn-sm" onclick="verRecibo(${p.id})">Recibo PDF</button>` : '';
+        const anu = user.rol === 'Administrador' && p.estado === 'ACCEPTED' && p.tipo === 'MATRICULA' && p.medio !== 'ePayco'
+            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="abrirAnularPago(${p.id}, ${p.monto}, '', 'ger-pagos')">Anular</button>` : '';
         return `<tr>
             <td>${new Date(p.created_at).toLocaleString('es-CO')}</td>
             <td><strong>${concepto}</strong><span class="celda-sec">${detalle}</span></td>
@@ -3704,7 +3755,7 @@ function renderPagosPersona() {
             <td class="num"><strong>${COP(p.monto)}</strong></td>
             <td><span class="badge-status ${cls}">${txt}</span></td>
             <td>${regTxt}${p.nota ? `<span class="celda-sec">${esc(p.nota)}</span>` : ''}</td>
-            <td>${rec}</td></tr>`;
+            <td><div class="acciones-fila">${rec}${anu}</div></td></tr>`;
     }).join('') : vacio(7, gpDetalle.pagos.length ? 'Ningún pago coincide con los filtros' : 'Esta persona aún no tiene pagos registrados');
 }
 
@@ -3797,6 +3848,25 @@ async function inactivarCuenta(btn, id) {
 // ---- Secretaría / Admin: pagos de matrícula ----
 let abData = null;
 let abMat = null;
+let abDestinoId = '';
+let editandoModuloId = null;
+let anulandoPago = null;
+
+function irACrearModulos(id) {
+    if (!id) return msg('Selecciona un estudiante primero', false);
+    abDestinoId = String(id);
+    if ($('ab-buscar')) $('ab-buscar').value = '';
+    if ($('ab-solo-sin-modulos')) $('ab-solo-sin-modulos').checked = false;
+    irA('abonos');
+}
+
+function verSinModulosEnAbonos() {
+    abDestinoId = '';
+    if ($('ab-buscar')) $('ab-buscar').value = '';
+    if ($('ab-solo-sin-modulos')) $('ab-solo-sin-modulos').checked = true;
+    irA('abonos');
+}
+
 async function cargarAbonos() {
     abData = await api('/api/gerente/cartera');
     if (!$('ab-desde').value) { const d = new Date(); $('ab-desde').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
@@ -3805,9 +3875,17 @@ async function cargarAbonos() {
 function filtrarAbonos() {
     const q = sinTildes($('ab-buscar').value).trim();
     const qNum = q.replace(/\D/g, '');
-    const prev = $('ab-est').value;
-    const lista = abData.filas.filter((f) => !q || sinTildes(f.nombre).includes(q) || (qNum.length >= 3 && String(f.documento || '').includes(qNum)));
-    $('ab-est').innerHTML = lista.length ? lista.map((f) => `<option value="${f.id}">${esc(f.nombre)} · ${esc(docTexto(f) || 'sin documento')}</option>`).join('')
+    const destino = abDestinoId;
+    const prev = destino || $('ab-est').value;
+    abDestinoId = '';
+    const soloSin = Boolean($('ab-solo-sin-modulos')?.checked);
+    const sinModCount = abData.filas.filter((f) => !f.tiene_cobros && f.estado_academico === 'ACTIVO').length;
+    if ($('ab-sin-modulos-count')) $('ab-sin-modulos-count').textContent = String(sinModCount);
+    const lista = abData.filas.filter((f) => {
+        if (soloSin && f.tiene_cobros && String(f.id) !== destino) return false;
+        return !q || sinTildes(f.nombre).includes(q) || (qNum.length >= 3 && String(f.documento || '').includes(qNum));
+    });
+    $('ab-est').innerHTML = lista.length ? lista.map((f) => `<option value="${f.id}">${esc(f.nombre)} · ${esc(docTexto(f) || 'sin documento')}${!f.tiene_cobros ? ' · Sin módulos' : ''}</option>`).join('')
         : '<option value="">Ningún estudiante coincide</option>';
     if (lista.some((f) => String(f.id) === prev)) $('ab-est').value = prev;
     mostrarAbono();
@@ -3823,17 +3901,64 @@ async function mostrarAbono() {
         $('ab-resumen').innerHTML = !m.cobros.length ? kpi('Módulos', 'Sin registrar')
             : kpi('Falta (módulos iniciados)', COP(m.saldoExigible)) + kpi('Falta (todo el curso)', COP(m.saldoTotal)) +
               kpi('Próximo vencimiento', m.proximo ? `${fechaCorta(m.proximo.fecha_limite_pago)}` : 'Al día');
-        $('ab-cobros').innerHTML = m.cobros.length ? m.cobros.map((c) => `<tr><td>${esc(c.concepto)}</td><td class="num">${COP(c.valor_total)}</td>
-            <td class="num">${COP(c.saldo)}</td><td>${fechaCorta(c.fecha_limite_pago)}</td></tr>`).join('') : vacio(4, 'Sin módulos: créalos abajo');
+        $('ab-cobros').innerHTML = m.cobros.length ? m.cobros.map((c) => {
+            const sinAbonos = Number(c.valor_total) - Number(c.saldo) <= 0.001;
+            const acc = sinAbonos
+                ? `<div class="acciones-fila"><button type="button" class="btn btn-secondary btn-sm" onclick="abrirEditarModulo(${c.id})">Editar</button><button type="button" class="btn btn-secondary btn-sm" onclick="eliminarModulo(this, ${c.id})">Eliminar</button></div>`
+                : '<span class="celda-sec">Con abonos</span>';
+            return `<tr><td>${esc(c.concepto)}</td><td class="num">${COP(c.valor_total)}</td>
+                <td class="num">${COP(c.saldo)}</td><td>${fechaCorta(c.fecha_limite_pago)}</td><td>${acc}</td></tr>`;
+        }).join('') : vacio(5, 'Sin módulos: créalos abajo');
         const admin = user.rol === 'Administrador';
         $('ab-historial').innerHTML = m.pagos.length ? m.pagos.map((pg) => `<tr>
             <td>${new Date(pg.created_at).toLocaleDateString('es-CO')}${pg.estado === 'ANULADO' ? ' <span class="est-pago est-INACTIVO_RETIRADO">Anulado</span>' : ''}</td>
             <td class="num">${COP(pg.monto)}</td><td>${esc(pg.medio)}${pg.ref_epayco ? `<span class="celda-sec">Ref. ${esc(pg.ref_epayco)}</span>` : ''}</td>
             <td>${esc(pg.aplicado_a || '-')}</td><td>${esc(pg.registrado_por || (pg.medio === 'ePayco' ? 'Pago en línea' : '-'))}</td>
             <td><div class="acciones-fila"><button type="button" class="btn btn-secondary btn-sm" onclick="verRecibo(${pg.id})">Recibo PDF</button>
-                ${admin && pg.estado === 'ACCEPTED' && pg.medio !== 'ePayco' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="anularPago(this, ${pg.id}, ${pg.monto})">Anular</button>` : ''}</div></td></tr>`).join('')
+                ${admin && pg.estado === 'ACCEPTED' && pg.medio !== 'ePayco' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="abrirAnularPago(${pg.id}, ${pg.monto}, '', 'abonos')">Anular</button>` : ''}</div></td></tr>`).join('')
             : vacio(6, 'Todavía no hay pagos');
     } catch (e) { msg(e.message, false); }
+}
+function abrirEditarModulo(modId) {
+    const mod = (abMat?.cobros || []).find((c) => c.id === modId);
+    if (!mod) return;
+    editandoModuloId = modId;
+    $('em-sub').textContent = mod.concepto;
+    $('em-valor').value = String(Math.round(Number(mod.valor_total)));
+    $('em-fecha').value = mod.fecha_limite_pago || '';
+    $('dlg-modulo').showModal();
+    $('em-valor').focus();
+}
+async function guardarModulo(btn) {
+    if (!editandoModuloId) return;
+    const valor = Number($('em-valor').value);
+    const fecha_limite_pago = $('em-fecha').value;
+    if (!(valor > 0)) return msg('Escribe un valor mayor a 0', false);
+    if (!fecha_limite_pago) return msg('Elige la fecha límite', false);
+    await conCarga(btn, async () => {
+        try {
+            const r = await api(`/api/modulos/${editandoModuloId}`, { method: 'PATCH', body: { valor, fecha_limite_pago } });
+            $('dlg-modulo').close();
+            editandoModuloId = null;
+            msg(r.message);
+            await cargarAbonos();
+        } catch (e) { msg(e.message, false); }
+    });
+}
+async function eliminarModulo(btn, modId) {
+    const mod = (abMat?.cobros || []).find((c) => c.id === modId);
+    if (!mod) return;
+    const ok = await confirmar('Eliminar módulo',
+        `¿Seguro que deseas eliminar el módulo <strong>${esc(mod.concepto)}</strong> (${COP(mod.valor_total)})?<br>Esta acción solo es posible porque aún no tiene abonos.`,
+        'Sí, eliminar módulo', true);
+    if (!ok) return;
+    await conCarga(btn, async () => {
+        try {
+            const r = await api(`/api/modulos/${modId}`, { method: 'DELETE' });
+            msg(r.message);
+            await cargarAbonos();
+        } catch (e) { msg(e.message, false); }
+    });
 }
 async function crearModulos(btn) {
     const id = $('ab-est').value;
@@ -3855,22 +3980,45 @@ async function registrarAbono(btn) {
         `¿Registrar un pago de <strong>${COP(monto)}</strong> (${esc($('ab-medio').value)}) a <strong>${esc(f.nombre)}</strong> (${esc(docTexto(f) || 'sin documento')})?<br>
          Debe en total: ${COP(abMat.saldoTotal)}. Quedará registrado a tu nombre y se generará su recibo.`, 'Sí, registrar pago');
     if (!ok) return;
+    const idemKey = (window.crypto?.randomUUID ? window.crypto.randomUUID() : `caja-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     await conCarga(btn, async () => {
         try {
-            const r = await api(`/api/estudiantes/${f.id}/pagos`, { method: 'POST', body: { monto, medio: $('ab-medio').value, nota: $('ab-nota').value } });
+            const r = await api(`/api/estudiantes/${f.id}/pagos`, {
+                method: 'POST',
+                headers: { 'Idempotency-Key': idemKey },
+                body: { monto, medio: $('ab-medio').value, nota: $('ab-nota').value }
+            });
             msg(r.message); $('ab-monto').value = ''; $('ab-nota').value = ''; await cargarAbonos();
         } catch (e) { msg(e.message, false); }
     });
 }
-async function anularPago(btn, id, monto) {
-    const f = abData.filas.find((x) => String(x.id) === $('ab-est').value);
-    const ok = await confirmar('Anular pago',
-        `¿Seguro que deseas anular el pago de <strong>${COP(monto)}</strong> de <strong>${esc(f.nombre)}</strong>?<br>
-         Lo que debe subirá en ese valor y el recibo quedará marcado como anulado. Esta acción no se puede deshacer.`, 'Sí, anular pago');
-    if (!ok) return;
+function abrirAnularPago(id, monto, nombreEstudiante, origen = 'abonos') {
+    const nombre = nombreEstudiante || (origen === 'ger-pagos'
+        ? gpDetalle?.persona?.nombre
+        : abData?.filas?.find((x) => String(x.id) === $('ab-est').value)?.nombre) || 'este estudiante';
+    anulandoPago = { id, monto, origen };
+    $('ap-info').innerHTML = `¿Seguro que deseas anular el pago de <strong>${COP(monto)}</strong> de <strong>${esc(nombre)}</strong>?<br>
+        Lo que debe subirá en ese valor, el recibo quedará marcado como anulado y, si tenía certificado activo, se revocará automáticamente. Esta acción no se puede deshacer.`;
+    $('ap-motivo').value = '';
+    $('dlg-anular-pago').showModal();
+    $('ap-motivo').focus();
+}
+async function confirmarAnularPago(btn) {
+    if (!anulandoPago) return;
+    const motivo = $('ap-motivo').value.trim();
+    if (motivo.length < 3) return msg('Escribe un motivo de al menos 3 caracteres.', false);
+    const { id, origen } = anulandoPago;
     await conCarga(btn, async () => {
-        try { msg((await api(`/api/pagos/${id}`, { method: 'DELETE' })).message); await cargarAbonos(); }
-        catch (e) { msg(e.message, false); }
+        try {
+            const r = await api(`/api/pagos/${id}`, { method: 'DELETE', body: { motivo } });
+            $('dlg-anular-pago').close();
+            anulandoPago = null;
+            msg(r.certificado_revocado
+                ? 'Pago anulado y certificado del estudiante revocado automáticamente'
+                : (r.message || 'Pago anulado'));
+            if (origen === 'ger-pagos') await mostrarPagosPersona();
+            else await cargarAbonos();
+        } catch (e) { msg(e.message, false); }
     });
 }
 

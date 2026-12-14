@@ -27,10 +27,16 @@ function crearEstadoInicial() {
         ],
         asignaturas: [
             { id: 101, nombre: 'Informática 1 y 2', docente_id: 3 },
-            { id: 102, nombre: 'Nombre Muy Largo De Asignatura De Belleza Para Probar Truncado De Concepto De Cobro Mensual', docente_id: 3 }
+            { id: 102, nombre: 'Nombre Muy Largo De Asignatura De Belleza Para Probar Truncado De Concepto De Cobro Mensual', docente_id: 3 },
+            { id: 103, nombre: 'Bioseguridad y limpieza facial', docente_id: 3 },
+            { id: 104, nombre: 'Visagismo – cejas', docente_id: 3 },
+            { id: 105, nombre: 'Pestañas', docente_id: 3 }
         ],
         programa_asignaturas: [
-            { programa_id: 2, asignatura_id: 102, nivel: 1 }
+            { programa_id: 2, asignatura_id: 102, nivel: 1 },
+            { programa_id: 2, asignatura_id: 103, nivel: 2 },
+            { programa_id: 2, asignatura_id: 104, nivel: 3 },
+            { programa_id: 2, asignatura_id: 105, nivel: 4 }
         ],
         periodos: [
             { codigo: '2026-A', estado: 'cerrado' },
@@ -46,6 +52,9 @@ function crearEstadoInicial() {
         ],
         transacciones: [],
         abonos_matricula: [],
+        certificados: [
+            { id: 1, usuario_id: 10, codigo_verificacion: 'CEP-2026-TEST', activo: true }
+        ],
         seqAsignatura: 200,
         seqMatricula: 10,
         seqCartera: 60,
@@ -220,6 +229,12 @@ function crearMockDb() {
                 .map((pa) => ({ nivel: pa.nivel, nombre: state.asignaturas.find((a) => a.id === pa.asignatura_id)?.nombre || '' }));
             return { rows, rowCount: rows.length };
         }
+        if (sql === 'SELECT concepto FROM cartera_matriculas WHERE estudiante_id = $1') {
+            const rows = state.cartera_matriculas
+                .filter((c) => c.estudiante_id === params[0])
+                .map((c) => ({ concepto: c.concepto }));
+            return { rows, rowCount: rows.length };
+        }
         if (sql.startsWith('INSERT INTO cartera_matriculas')) {
             const [estudiante_id, periodo, concepto, valor_total, desde, fecha_limite_pago] = params;
             const dup = state.cartera_matriculas.some((c) => c.estudiante_id === estudiante_id && c.periodo === periodo && c.concepto === concepto);
@@ -227,8 +242,42 @@ function crearMockDb() {
             state.cartera_matriculas.push({ id: ++state.seqCartera, estudiante_id, periodo, concepto, valor_total, desde, fecha_limite_pago });
             return { rows: [], rowCount: 1 };
         }
+        if (sql === 'SELECT id, concepto FROM cartera_matriculas WHERE id = $1 FOR UPDATE') {
+            const m = state.cartera_matriculas.find((c) => c.id === params[0]);
+            return { rows: m ? [{ id: m.id, concepto: m.concepto }] : [], rowCount: m ? 1 : 0 };
+        }
+        if (sql === 'SELECT COALESCE(SUM(monto), 0) AS abonado FROM abonos_matricula WHERE cartera_id = $1') {
+            const abonado = state.abonos_matricula.filter((a) => a.cartera_id === params[0]).reduce((s, a) => s + a.monto, 0);
+            return { rows: [{ abonado }], rowCount: 1 };
+        }
+        if (sql.startsWith('UPDATE cartera_matriculas SET valor_total = COALESCE($2, valor_total)')) {
+            const m = state.cartera_matriculas.find((c) => c.id === params[0]);
+            if (m) {
+                if (params[1] !== null) m.valor_total = params[1];
+                if (params[2] !== null) m.fecha_limite_pago = params[2];
+            }
+            return { rows: m ? [{ id: m.id, concepto: m.concepto, valor_total: m.valor_total, fecha_limite_pago: m.fecha_limite_pago }] : [], rowCount: m ? 1 : 0 };
+        }
+        if (sql === 'DELETE FROM cartera_matriculas WHERE id = $1') {
+            if (state.simularFkErrorModuloId === params[0]) {
+                const err = new Error('violates foreign key constraint');
+                err.code = '23503';
+                throw err;
+            }
+            const idx = state.cartera_matriculas.findIndex((c) => c.id === params[0]);
+            if (idx >= 0) state.cartera_matriculas.splice(idx, 1);
+            return { rows: [], rowCount: idx >= 0 ? 1 : 0 };
+        }
 
-        // POST /api/estudiantes/:id/pagos
+        // POST /api/estudiantes/:id/pagos & DELETE /api/pagos/:id
+        if (sql === 'SELECT id, usuario_id FROM transacciones WHERE idempotency_key = $1') {
+            const t = state.transacciones.find((x) => x.idempotency_key === params[0]);
+            if (t) return { rows: [{ id: t.id, usuario_id: t.usuario_id }], rowCount: 1 };
+            if (state.raceTx && state.raceTx.idempotency_key === params[0] && !snapshotTx) {
+                return { rows: [{ id: state.raceTx.id, usuario_id: state.raceTx.usuario_id }], rowCount: 1 };
+            }
+            return { rows: [], rowCount: 0 };
+        }
         if (sql.includes('FROM cartera_matriculas cm WHERE cm.estudiante_id = $1 ORDER BY cm.fecha_limite_pago, cm.id FOR UPDATE')) {
             const rows = state.cartera_matriculas
                 .filter((c) => c.estudiante_id === params[0])
@@ -239,13 +288,56 @@ function crearMockDb() {
             return { rows, rowCount: rows.length };
         }
         if (sql.startsWith('INSERT INTO transacciones')) {
+            if (state.raceTx && params[6] && state.raceTx.idempotency_key === params[6]) {
+                const err = new Error('duplicate key value violates unique constraint transacciones_idempotency_key_idx');
+                err.code = '23505';
+                throw err;
+            }
             const id = ++state.seqTransaccion;
-            state.transacciones.push({ id, referencia_pago: params[0], usuario_id: params[1], monto: params[2], medio: params[3], registrado_por: params[4], nota: params[5], estado: 'ACCEPTED', tipo: 'MATRICULA' });
+            state.transacciones.push({
+                id, referencia_pago: params[0], usuario_id: params[1], monto: params[2], medio: params[3],
+                registrado_por: params[4], nota: params[5], idempotency_key: params[6] || null,
+                estado: 'ACCEPTED', tipo: 'MATRICULA', anulado_por: null, motivo_anulacion: null, detalle_anulado: null
+            });
             return { rows: [{ id }], rowCount: 1 };
         }
         if (sql.startsWith('INSERT INTO abonos_matricula')) {
             state.abonos_matricula.push({ cartera_id: params[0], monto: params[1], transaccion_id: params[2] });
             return { rows: [], rowCount: 1 };
+        }
+        if (sql === 'SELECT id, usuario_id, medio, estado, tipo FROM transacciones WHERE id = $1 FOR UPDATE') {
+            const t = state.transacciones.find((x) => x.id === params[0]);
+            return { rows: t ? [t] : [], rowCount: t ? 1 : 0 };
+        }
+        if (sql.includes('FROM abonos_matricula a JOIN cartera_matriculas cm ON cm.id = a.cartera_id WHERE a.transaccion_id = $1')) {
+            const rows = state.abonos_matricula
+                .filter((a) => a.transaccion_id === params[0])
+                .map((a) => ({ concepto: state.cartera_matriculas.find((c) => c.id === a.cartera_id)?.concepto || '', monto: a.monto }));
+            return { rows, rowCount: rows.length };
+        }
+        if (sql === 'DELETE FROM abonos_matricula WHERE transaccion_id = $1') {
+            state.abonos_matricula = state.abonos_matricula.filter((a) => a.transaccion_id !== params[0]);
+            return { rows: [], rowCount: 1 };
+        }
+        if (sql.startsWith("UPDATE transacciones SET estado = 'ANULADO'")) {
+            const t = state.transacciones.find((x) => x.id === params[0]);
+            if (t) {
+                t.estado = 'ANULADO';
+                t.anulado_por = params[1];
+                t.motivo_anulacion = params[2];
+                t.detalle_anulado = JSON.parse(params[3]);
+            }
+            return { rows: [], rowCount: t ? 1 : 0 };
+        }
+        if (sql === 'UPDATE certificados SET activo = FALSE WHERE usuario_id = $1 AND activo = TRUE RETURNING id') {
+            const rev = [];
+            for (const c of state.certificados) {
+                if (c.usuario_id === params[0] && c.activo) {
+                    c.activo = false;
+                    rev.push({ id: c.id });
+                }
+            }
+            return { rows: rev, rowCount: rev.length };
         }
 
         // cuentaEditable & PUT /api/gerente/cuentas/:id/estado
@@ -293,17 +385,18 @@ const crearToken = (u) => {
     return jwt.sign({ id: u.id, username: u.username, nombre: u.nombre_completo, email: u.email, rol, cambiarClave: false, aceptarLegal: false, hc }, process.env.JWT_SECRET, { expiresIn: '1h' });
 };
 
-async function reqJson(ruta, { method = 'GET', token = admin1Token, body } = {}) {
+async function reqJson(ruta, { method = 'GET', token = admin1Token, body, headers = {} } = {}) {
     const res = await fetch(`${baseUrl}${ruta}`, {
         method,
         headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
+            Authorization: `Bearer ${token}`,
+            ...headers
         },
         body: body !== undefined ? JSON.stringify(body) : undefined
     });
     const data = await res.json();
-    return { status: res.status, data };
+    return { status: res.status, headers: res.headers, data };
 }
 
 async function reqExcel(ruta, buffer, token = admin1Token) {
@@ -499,4 +592,137 @@ test('9. POST /api/admin/asignaturas hace rollback si falla el INSERT en program
     assert.equal(res.status, 400);
     assert.equal(state.asignaturas.length, totalAntes);
     assert.equal(state.asignaturas.some((a) => a.nombre === 'Asignatura Rollback'), false);
+});
+
+test('10. POST /api/estudiantes/:id/modulos calcula desde_modulo automático sin duplicar Mes 1..N', async () => {
+    const r1 = await reqJson('/api/estudiantes/12/modulos', { method: 'POST', body: { modulos: 1, desde: '2026-06' } });
+    assert.equal(r1.status, 200);
+    assert.ok(state.cartera_matriculas.at(-1).concepto.startsWith('Mes 1: '));
+
+    // En otro periodo (2026-B) sin enviar desde_modulo, debe seguir con Mes 2
+    const r2 = await reqJson('/api/estudiantes/12/modulos', { method: 'POST', body: { modulos: 1, desde: '2026-07' } });
+    assert.equal(r2.status, 200);
+    assert.equal(state.cartera_matriculas.at(-1).concepto, 'Mes 2: Bioseguridad y limpieza facial');
+});
+
+test('11. PATCH y DELETE /api/modulos/:id permiten editar/borrar con $0 abonado y devuelven 409 si tiene abonos', async () => {
+    // Módulo 50 tiene $0 abonado -> se puede editar
+    const okEdit = await reqJson('/api/modulos/50', {
+        method: 'PATCH',
+        body: { valor: 120000, fecha_limite_pago: '2026-07-20' }
+    });
+    assert.equal(okEdit.status, 200);
+    assert.equal(okEdit.data.modulo.valor_total, 120000);
+
+    // Abonar $50.000 al módulo 50 -> ahora editar y borrar deben devolver 409
+    await reqJson('/api/estudiantes/10/pagos', { method: 'POST', body: { monto: 50000, medio: 'Efectivo' } });
+    const editConAbono = await reqJson('/api/modulos/50', { method: 'PATCH', body: { valor: 90000 } });
+    assert.equal(editConAbono.status, 409);
+    const delConAbono = await reqJson('/api/modulos/50', { method: 'DELETE' });
+    assert.equal(delConAbono.status, 409);
+
+    // Módulo 51 tiene $0 abonado -> se puede eliminar
+    const okDel = await reqJson('/api/modulos/51', { method: 'DELETE' });
+    assert.equal(okDel.status, 200);
+    assert.equal(state.cartera_matriculas.some((c) => c.id === 51), false);
+});
+
+test('12. POST /api/estudiantes/:id/pagos respeta Idempotency-Key sin duplicar abono', async () => {
+    const hdr = { 'Idempotency-Key': 'pago-caja-unico-001' };
+    const r1 = await reqJson('/api/estudiantes/10/pagos', { method: 'POST', headers: hdr, body: { monto: 40000, medio: 'Nequi' } });
+    assert.equal(r1.status, 200);
+    assert.equal(state.transacciones.length, 1);
+
+    const r2 = await reqJson('/api/estudiantes/10/pagos', { method: 'POST', headers: hdr, body: { monto: 40000, medio: 'Nequi' } });
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get('idempotent-replayed'), 'true');
+    assert.equal(r2.data.recibo, r1.data.recibo);
+    assert.equal(state.transacciones.length, 1);
+    assert.equal(state.abonos_matricula.length, 1);
+});
+
+test('13. DELETE /api/pagos/:id exige motivo, conserva detalle_anulado y revoca certificado activo', async () => {
+    await reqJson('/api/estudiantes/10/pagos', { method: 'POST', body: { monto: 100000, medio: 'Efectivo' } });
+    const txId = state.transacciones[0].id;
+
+    const sinMotivo = await reqJson(`/api/pagos/${txId}`, { method: 'DELETE', body: {} });
+    assert.equal(sinMotivo.status, 400);
+
+    const okAnular = await reqJson(`/api/pagos/${txId}`, {
+        method: 'DELETE',
+        body: { motivo: 'Error de digitación en caja' }
+    });
+    assert.equal(okAnular.status, 200);
+    assert.equal(okAnular.data.certificado_revocado, true);
+
+    const tx = state.transacciones[0];
+    assert.equal(tx.estado, 'ANULADO');
+    assert.equal(tx.anulado_por, 1);
+    assert.equal(tx.motivo_anulacion, 'Error de digitación en caja');
+    assert.deepEqual(tx.detalle_anulado, [{ concepto: 'Módulo julio 2026', monto: 100000 }]);
+    assert.equal(state.abonos_matricula.length, 0);
+    assert.equal(state.certificados[0].activo, false);
+});
+
+test('14. DELETE /api/pagos/:id devuelve 409 si el pago ya estaba ANULADO sin sobrescribir motivo', async () => {
+    await reqJson('/api/estudiantes/10/pagos', { method: 'POST', body: { monto: 50000, medio: 'Efectivo' } });
+    const txId = state.transacciones[0].id;
+
+    const r1 = await reqJson(`/api/pagos/${txId}`, { method: 'DELETE', body: { motivo: 'Motivo original' } });
+    assert.equal(r1.status, 200);
+
+    const r2 = await reqJson(`/api/pagos/${txId}`, { method: 'DELETE', body: { motivo: 'Segundo intento' } });
+    assert.equal(r2.status, 409);
+    assert.equal(state.transacciones[0].motivo_anulacion, 'Motivo original');
+});
+
+test('15. DELETE /api/modulos/:id captura Postgres 23503 como 409', async () => {
+    state.simularFkErrorModuloId = 51;
+    const res = await reqJson('/api/modulos/51', { method: 'DELETE' });
+    assert.equal(res.status, 409);
+});
+
+test('16. POST /api/estudiantes/:id/pagos maneja Idempotency-Key vacío, >100 chars y carrera 23505', async () => {
+    const muyLarga = await reqJson('/api/estudiantes/10/pagos', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': 'k'.repeat(101) },
+        body: { monto: 10000, medio: 'Efectivo' }
+    });
+    assert.equal(muyLarga.status, 400);
+
+    // Espacios vacíos se normalizan a null
+    const vacia = await reqJson('/api/estudiantes/10/pagos', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': '   ' },
+        body: { monto: 10000, medio: 'Efectivo' }
+    });
+    assert.equal(vacia.status, 200);
+    assert.equal(state.transacciones.at(-1).idempotency_key, null);
+
+    // Carrera 23505 simultánea devuelve el recibo existente con Idempotent-Replayed
+    state.raceTx = { id: 777, usuario_id: 10, idempotency_key: 'race-key-1' };
+    const race = await reqJson('/api/estudiantes/10/pagos', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': 'race-key-1' },
+        body: { monto: 20000, medio: 'Nequi' }
+    });
+    assert.equal(race.status, 200);
+    assert.equal(race.headers.get('idempotent-replayed'), 'true');
+    assert.equal(race.data.recibo, 777);
+});
+
+test('17. POST /api/estudiantes/:id/modulos no colisiona tras eliminar un módulo intermedio', async () => {
+    // Crear Mes 1, Mes 2, Mes 3
+    await reqJson('/api/estudiantes/12/modulos', { method: 'POST', body: { modulos: 3, desde: '2026-01' } });
+    const mod2 = state.cartera_matriculas.find((c) => c.estudiante_id === 12 && c.concepto.startsWith('Mes 2:'));
+    assert.ok(mod2);
+
+    // Eliminar el módulo intermedio (Mes 2)
+    const del = await reqJson(`/api/modulos/${mod2.id}`, { method: 'DELETE' });
+    assert.equal(del.status, 200);
+
+    // Crear 1 nuevo módulo sin desde_modulo -> debe crear Mes 4 (no colisionar con Mes 3)
+    const sig = await reqJson('/api/estudiantes/12/modulos', { method: 'POST', body: { modulos: 1, desde: '2026-04' } });
+    assert.equal(sig.status, 200);
+    assert.equal(state.cartera_matriculas.at(-1).concepto, 'Mes 4: Pestañas');
 });

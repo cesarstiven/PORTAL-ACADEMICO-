@@ -193,6 +193,12 @@ ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS tipo VARCHAR(12) NOT NULL DEF
 ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS medio VARCHAR(20) NOT NULL DEFAULT 'ePayco';
 ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS registrado_por INT REFERENCES usuarios(id) ON DELETE SET NULL;
 ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS nota VARCHAR(120);
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS anulado_por INT REFERENCES usuarios(id) ON DELETE SET NULL;
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS motivo_anulacion TEXT;
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS detalle_anulado JSONB;
+ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100);
+CREATE UNIQUE INDEX IF NOT EXISTS transacciones_idempotency_key_idx
+    ON transacciones (idempotency_key) WHERE idempotency_key IS NOT NULL;
 -- Comprobante de ePayco guardado automáticamente (referencia, autorización, banco, fecha...): prueba del pago sin capturas
 ALTER TABLE transacciones ADD COLUMN IF NOT EXISTS datos_epayco JSONB;
 DO $$
