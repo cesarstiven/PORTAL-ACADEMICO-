@@ -173,8 +173,8 @@ function validarPersona(d) {
         documento: String(d.documento ?? '').replace(/[.\s]/g, '').trim() || null,
         telefono: String(d.telefono ?? '').trim() || null
     };
-    if (datos.nombre_completo.length < 3 || datos.nombre_completo.length > 120) errores.push('El nombre completo debe tener entre 3 y 120 caracteres');
-    if (!RE_CORREO.test(datos.email) || datos.email.length > 120) errores.push('El correo no es válido');
+    if (datos.nombre_completo.length < 3 || datos.nombre_completo.length > 100) errores.push('El nombre completo debe tener entre 3 y 100 caracteres');
+    if (!RE_CORREO.test(datos.email) || datos.email.length > 100) errores.push('El correo no es válido (máximo 100 caracteres)');
     if (datos.documento && !RE_DOCUMENTO.test(datos.documento)) errores.push('El documento solo admite números, letras y guion (4 a 20)');
     if (datos.documento && !excel.TIPOS_DOCUMENTO.includes(datos.tipo_documento)) errores.push(`Elige el tipo de documento (${excel.TIPOS_DOCUMENTO.join(', ')})`);
     if (!datos.documento) datos.tipo_documento = null;
@@ -700,6 +700,9 @@ app.put('/api/admin/usuarios/:id', auth, rol('Administrador'), async (req, res) 
     const actual = (await db.query(
         'SELECT u.id, r.nombre AS rol FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.id = $1', [id])).rows[0];
     if (!actual) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+    if (actual.rol === 'Administrador' && actual.id !== req.user.id) {
+        return res.status(403).json({ success: false, message: 'No puedes editar ni cambiar la clave de otro Administrador' });
+    }
     const { errores, datos } = validarPersona(b);
     const origen = validarOrigen(b, errores);
     const nuevaClave = String(b.nueva_clave ?? '');
@@ -707,16 +710,17 @@ app.put('/api/admin/usuarios/:id', auth, rol('Administrador'), async (req, res) 
     if (errores.length) return res.status(400).json({ success: false, message: errores.join('. ') });
     const programa = actual.rol === 'Estudiante' && b.programa_id ? parseInt(b.programa_id, 10) || null : null;
     try {
+        const hashNueva = nuevaClave ? await bcrypt.hash(nuevaClave, 10) : null;
         await db.query(
-            `UPDATE usuarios SET nombre_completo = $2, email = $3, tipo_documento = $4, documento = $5, telefono = $6, programa_id = $7,
-                                municipio = $8, jornada = $9
+            `UPDATE usuarios
+             SET nombre_completo = $2, email = $3, tipo_documento = $4, documento = $5, telefono = $6, programa_id = $7,
+                 municipio = $8, jornada = $9,
+                 password_hash = COALESCE($10, password_hash),
+                 debe_cambiar_clave = CASE WHEN $10 IS NOT NULL THEN TRUE ELSE debe_cambiar_clave END
              WHERE id = $1`,
             [id, datos.nombre_completo, datos.email, datos.tipo_documento, datos.documento, datos.telefono, programa,
-             actual.rol === 'Estudiante' ? origen.municipio : null, actual.rol === 'Estudiante' ? origen.jornada : null]
+             actual.rol === 'Estudiante' ? origen.municipio : null, actual.rol === 'Estudiante' ? origen.jornada : null, hashNueva]
         );
-        if (nuevaClave) {
-            await db.query('UPDATE usuarios SET password_hash = $2, debe_cambiar_clave = TRUE WHERE id = $1', [id, await bcrypt.hash(nuevaClave, 10)]);
-        }
         res.json({ success: true, message: nuevaClave ? 'Datos actualizados. Deberá cambiar la clave temporal al entrar' : 'Datos actualizados' });
     } catch (e) {
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Ese correo o documento ya pertenece a otro usuario' });
@@ -755,6 +759,7 @@ app.post('/api/admin/usuarios/lote', auth, rol('Administrador'), subirExcel, asy
 
     const sinTilde = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
     const roles = new Map((await db.query('SELECT id, nombre FROM roles')).rows.map((r) => [r.nombre.toLowerCase(), r]));
+    const periodosBD = new Map((await db.query('SELECT codigo, estado FROM periodos')).rows.map((p) => [p.codigo, p.estado]));
     const programas = (await db.query('SELECT id, nombre FROM programas')).rows;
     const programaPorNombre = new Map(programas.map((p) => [sinTilde(p.nombre), p]));
     const programaPorId = new Map(programas.map((p) => [p.id, p]));
@@ -814,6 +819,11 @@ app.post('/api/admin/usuarios/lote', auth, rol('Administrador'), subirExcel, asy
         }
         if (f.periodo && !RE_PERIODO.test(f.periodo)) errores.push('Periodo inválido (ej. 2026-B)');
         else if (f.periodo && rolNombre === 'Estudiante' && !programa) errores.push('Para matricular hay que indicar el programa del estudiante');
+        else if (f.periodo && rolNombre === 'Estudiante' && periodosBD.get(f.periodo) !== 'abierto') {
+            errores.push(periodosBD.has(f.periodo)
+                ? `El periodo ${f.periodo} está cerrado`
+                : `El periodo ${f.periodo} no existe en el catálogo de periodos`);
+        }
         else if (f.periodo && rolNombre !== 'Estudiante') avisos.push('El periodo solo aplica a estudiantes (se ignora)');
         const periodo = rolNombre === 'Estudiante' && programa && RE_PERIODO.test(f.periodo) ? f.periodo : null;
 
@@ -873,16 +883,30 @@ app.post('/api/admin/usuarios/lote', auth, rol('Administrador'), subirExcel, asy
                     actualizados++;
                 }
                 if (r.periodo) {
-                    await cliente.query(
+                    await verificarPeriodoAbierto(cliente, r.periodo);
+                    const matRes = await cliente.query(
                         `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo)
-                         SELECT $1, pa.asignatura_id, $3 FROM programa_asignaturas pa WHERE pa.programa_id = $2 AND pa.nivel = 1 ON CONFLICT DO NOTHING`,
+                         SELECT $1, pa.asignatura_id, $3 FROM programa_asignaturas pa WHERE pa.programa_id = $2 AND pa.nivel = 1
+                         ON CONFLICT DO NOTHING RETURNING id, asignatura_id`,
                         [id, r.programa.id, r.periodo]
                     );
+                    for (const row of matRes.rows) {
+                        await registrarAuditoria(cliente, {
+                            usuarioId: req.user.id,
+                            accion: 'matriculada',
+                            matriculaId: row.id,
+                            estudianteId: id,
+                            asignaturaId: row.asignatura_id,
+                            periodo: r.periodo,
+                            snapshot: { lote_usuarios: true }
+                        });
+                    }
                 }
             }
         });
     } catch (e) {
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Algún usuario, correo o documento se repite con otro usuario. No se guardó ningún cambio.' });
+        if (e.code === '23503') return res.status(400).json({ success: false, message: 'Algún periodo o programa no existe. No se guardó ningún cambio.' });
         throw e;
     }
     const partes = [creados.length && `${creados.length} usuario(s) creado(s)`, actualizados && `${actualizados} actualizado(s)`].filter(Boolean);
@@ -1307,7 +1331,8 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
         `SELECT u.id, u.username, u.nombre_completo FROM usuarios u JOIN roles r ON r.id = u.rol_id
          WHERE r.nombre = 'Estudiante' AND LOWER(u.username) = ANY($1)`, [usuarios]
     )).rows.map((u) => [u.username.toLowerCase(), u]));
-    const existentes = new Map((await db.query(`SELECT estudiante_id, asignatura_id, periodo FROM matriculas WHERE estado = 'activa'`)).rows.map((m) => [`${m.estudiante_id}-${m.asignatura_id}`, m.periodo]));
+    const existentes = new Set((await db.query(`SELECT estudiante_id, asignatura_id, periodo FROM matriculas WHERE estado = 'activa'`)).rows.map((m) => `${m.estudiante_id}-${m.asignatura_id}-${m.periodo}`));
+    const periodosBD = new Map((await db.query('SELECT codigo, estado FROM periodos')).rows.map((p) => [p.codigo, p.estado]));
     const enArchivo = new Set();
     const periodoPorDefecto = periodoActual();
     const matriculas = leido.matriculas.map((f) => {
@@ -1322,13 +1347,18 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
         if (!f.asignatura) errores.push('Falta la asignatura');
         else if (!asigId && !nueva) errores.push('Asignatura no encontrada: elígela de la lista');
         const periodo = f.periodo || periodoPorDefecto;
-        if (f.periodo && !RE_PERIODO.test(f.periodo)) errores.push('Periodo inválido (ej. 2026-B)');
+        if (!RE_PERIODO.test(periodo)) errores.push('Periodo inválido (ej. 2026-B)');
+        else if (periodosBD.get(periodo) !== 'abierto') {
+            errores.push(periodosBD.has(periodo)
+                ? `El periodo ${periodo} está cerrado`
+                : `El periodo ${periodo} no existe en el catálogo de periodos`);
+        }
         let accion = 'crear';
         if (est && asigId) {
-            const k = `${est.id}-${asigId}`;
+            const k = `${est.id}-${asigId}-${periodo}`;
             if (existentes.has(k)) {
                 accion = 'sin cambios';
-                if (f.periodo && existentes.get(k) !== f.periodo) avisos.push(`Ya está matriculado en ${existentes.get(k)}; el periodo no se cambia desde Excel`);
+                avisos.push(`Ya está matriculado en ${periodo}`);
             } else if (enArchivo.has(k)) { accion = 'sin cambios'; avisos.push('Fila repetida en el archivo'); }
             enArchivo.add(k);
         }
@@ -1366,18 +1396,34 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
             }
             const nuevas = matriculas.filter((m) => m.accion === 'crear');
             if (nuevas.length) {
-                await cliente.query(
+                for (const per of new Set(nuevas.map((m) => m.periodo))) {
+                    await verificarPeriodoAbierto(cliente, per);
+                }
+                const matRes = await cliente.query(
                     `INSERT INTO matriculas (estudiante_id, asignatura_id, periodo, estado)
                      SELECT t.est, t.asig, t.per, 'activa'
                      FROM unnest($1::int[], $2::int[], $3::varchar[]) AS t(est, asig, per)
                      ON CONFLICT (estudiante_id, asignatura_id, periodo) DO UPDATE
-                     SET estado = 'activa', fecha_retiro = NULL, motivo_retiro = NULL`,
+                     SET estado = 'activa', fecha_retiro = NULL, motivo_retiro = NULL
+                     RETURNING id, estudiante_id, asignatura_id, periodo`,
                     [nuevas.map((m) => m.estudianteId), nuevas.map((m) => m.asigId ?? idNueva.get(m.nueva)), nuevas.map((m) => m.periodo)]
                 );
+                for (const row of matRes.rows) {
+                    await registrarAuditoria(cliente, {
+                        usuarioId: req.user.id,
+                        accion: 'matriculada',
+                        matriculaId: row.id,
+                        estudianteId: row.estudiante_id,
+                        asignaturaId: row.asignatura_id,
+                        periodo: row.periodo,
+                        snapshot: { lote_academico: true }
+                    });
+                }
             }
         });
     } catch (e) {
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Algún nombre de asignatura se repite. No se guardó ningún cambio.' });
+        if (e.code === '23503') return res.status(400).json({ success: false, message: 'Algún periodo o referencia no existe. No se guardó ningún cambio.' });
         throw e;
     }
     const partes = [
@@ -1389,14 +1435,23 @@ app.post('/api/admin/academico/lote', auth, rol('Administrador'), subirExcel, as
 });
 
 app.post('/api/admin/asignaturas', auth, rol('Administrador'), async (req, res) => {
-    const { nombre, docente_id, programa_id } = req.body || {};
-    const nivel = parseInt((req.body || {}).nivel, 10) || 1;
-    if (!nombre) return res.status(400).json({ success: false, message: 'El nombre es obligatorio' });
+    const b = req.body || {};
+    const nombre = String(b.nombre ?? '').trim().replace(/\s+/g, ' ');
+    const { docente_id, programa_id } = b;
+    const nivel = parseInt(b.nivel, 10) || 1;
+    if (nombre.length < 2 || nombre.length > 150) return res.status(400).json({ success: false, message: 'El nombre debe tener entre 2 y 150 caracteres' });
     if (nivel < 1 || nivel > 24) return res.status(400).json({ success: false, message: 'Semestre o mes inválido' });
+    const norm = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const existentes = (await db.query('SELECT nombre FROM asignaturas')).rows;
+    if (existentes.some((a) => norm(a.nombre) === norm(nombre))) {
+        return res.status(409).json({ success: false, message: 'Esa asignatura ya existe' });
+    }
     const docente = await docenteValido(db, docente_id ? parseInt(docente_id, 10) || 0 : null);
     try {
-        const r = await db.query('INSERT INTO asignaturas (nombre, docente_id) VALUES ($1, $2) RETURNING id', [String(nombre).trim(), docente]);
-        if (programa_id) await db.query('INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel) VALUES ($1, $2, $3)', [programa_id, r.rows[0].id, nivel]);
+        await conTransaccion(async (cli) => {
+            const r = await cli.query('INSERT INTO asignaturas (nombre, docente_id) VALUES ($1, $2) RETURNING id', [nombre, docente]);
+            if (programa_id) await cli.query('INSERT INTO programa_asignaturas (programa_id, asignatura_id, nivel) VALUES ($1, $2, $3)', [programa_id, r.rows[0].id, nivel]);
+        });
         res.status(201).json({ success: true, message: 'Asignatura creada' });
     } catch (e) {
         if (e.code === '23505') return res.status(409).json({ success: false, message: 'Esa asignatura ya existe' });
@@ -2106,6 +2161,7 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
 // Admin: generar los módulos (un cobro por mes) de un estudiante
 app.post('/api/estudiantes/:id/modulos', auth, rol('Administrador'), async (req, res) => {
     const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Estudiante inválido');
     const b = req.body || {};
     const cantidad = parseInt(b.modulos, 10);
     const valor = Number(b.valor ?? PRECIO_MODULO);
@@ -2116,29 +2172,40 @@ app.post('/api/estudiantes/:id/modulos', auth, rol('Administrador'), async (req,
     if (!Number.isInteger(dia) || dia < 1 || dia > 28) throw httpError(400, 'El día de pago debe estar entre 1 y 28');
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(desde)) throw httpError(400, 'Elige el mes del primer módulo');
     const est = await db.query(
-        `SELECT u.programa_id, p.unidad FROM usuarios u JOIN roles r ON r.id = u.rol_id LEFT JOIN programas p ON p.id = u.programa_id
+        `SELECT u.programa_id, u.estado_cuenta, u.estado_academico, p.unidad
+         FROM usuarios u JOIN roles r ON r.id = u.rol_id LEFT JOIN programas p ON p.id = u.programa_id
          WHERE u.id = $1 AND r.nombre = 'Estudiante'`, [id]);
     if (!est.rowCount) throw httpError(400, 'Ese usuario no es un estudiante');
+    const uEst = est.rows[0];
+    if (uEst.estado_cuenta !== 'ACTIVO' || uEst.estado_academico !== 'ACTIVO') {
+        throw httpError(409, `No se pueden crear módulos: el estudiante tiene estado ${uEst.estado_academico} y cuenta ${uEst.estado_cuenta}`);
+    }
     // Programa por meses: "Mes 3: Visagismo – cejas" (desde_modulo = en qué módulo va el estudiante)
-    const porMes = est.rows[0].unidad === 'mes';
+    const porMes = uEst.unidad === 'mes';
     const mallaMes = porMes ? new Map((await db.query(
         `SELECT pa.nivel, a.nombre FROM programa_asignaturas pa JOIN asignaturas a ON a.id = pa.asignatura_id WHERE pa.programa_id = $1`,
-        [est.rows[0].programa_id])).rows.map((x) => [x.nivel, x.nombre])) : null;
+        [uEst.programa_id])).rows.map((x) => [x.nivel, x.nombre])) : null;
     const desdeModulo = parseInt(b.desde_modulo ?? 1, 10) || 1;
-    let [y, m] = desde.split('-').map(Number);
-    let creados = 0;
-    for (let k = 0; k < cantidad; k++) {
-        const ini = `${y}-${String(m).padStart(2, '0')}-01`;
-        const r = await db.query(
-            `INSERT INTO cartera_matriculas (estudiante_id, periodo, concepto, valor_total, desde, fecha_limite_pago)
-             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (estudiante_id, periodo, concepto) DO NOTHING`,
-            [id, `${y}-${m <= 6 ? 'A' : 'B'}`,
-             porMes && mallaMes.has(desdeModulo + k) ? `Mes ${desdeModulo + k}: ${mallaMes.get(desdeModulo + k)}` : `Módulo ${MESES[m - 1]} ${y}`,
-             valor, ini, `${y}-${String(m).padStart(2, '0')}-${String(dia).padStart(2, '0')}`]
-        );
-        creados += r.rowCount;
-        if (++m > 12) { m = 1; y++; }
-    }
+    const creados = await conTransaccion(async (cli) => {
+        let count = 0;
+        let [y, m] = desde.split('-').map(Number);
+        for (let k = 0; k < cantidad; k++) {
+            const ini = `${y}-${String(m).padStart(2, '0')}-01`;
+            const concepto = (porMes && mallaMes.has(desdeModulo + k)
+                ? `Mes ${desdeModulo + k}: ${mallaMes.get(desdeModulo + k)}`
+                : `Módulo ${MESES[m - 1]} ${y}`).slice(0, 80);
+            const r = await cli.query(
+                `INSERT INTO cartera_matriculas (estudiante_id, periodo, concepto, valor_total, desde, fecha_limite_pago)
+                 VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (estudiante_id, periodo, concepto) DO NOTHING`,
+                [id, `${y}-${m <= 6 ? 'A' : 'B'}`,
+                 concepto,
+                 valor, ini, `${y}-${String(m).padStart(2, '0')}-${String(dia).padStart(2, '0')}`]
+            );
+            count += r.rowCount;
+            if (++m > 12) { m = 1; y++; }
+        }
+        return count;
+    });
     res.json({ success: true, message: creados ? `${creados} módulo${creados === 1 ? '' : 's'} creado${creados === 1 ? '' : 's'}` : 'Esos módulos ya existían' });
 });
 
@@ -2219,7 +2286,8 @@ app.get('/api/gerente/personas/:id/pagos', auth, rol('Administrador'), async (re
 // Admin: registrar un pago recibido en secretaría (efectivo, transferencia...). Se reparte entre módulos.
 const MEDIOS_CAJA = ['Efectivo', 'Transferencia', 'Nequi', 'Consignación'];
 app.post('/api/estudiantes/:id/pagos', auth, rol('Administrador'), async (req, res) => {
-    const id = parseInt(req.params.id, 10) || 0;
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Estudiante inválido');
     const b = req.body || {};
     const monto = Math.round(Number(b.monto) * 100) / 100;
     const medio = String(b.medio || '');
@@ -2364,6 +2432,12 @@ app.put('/api/gerente/cuentas/:id/estado', auth, rol('Administrador'), async (re
     if (estado === 'INACTIVO_RETIRADO') {
         const motivo = String((req.body || {}).motivo || '');
         if (!MOTIVOS_INACTIVO.includes(motivo)) throw httpError(400, 'Elige el motivo');
+        if (motivo === 'Fin de contrato docente' && u.rol !== 'Docente') {
+            throw httpError(400, 'El motivo "Fin de contrato docente" solo aplica a docentes');
+        }
+        if (motivo === 'Graduado' && u.rol !== 'Estudiante') {
+            throw httpError(400, 'El motivo "Graduado" solo aplica a estudiantes');
+        }
         // En estudiantes, el motivo define el estado académico (así la tasa de deserción refleja la realidad)
         await db.query(
             `UPDATE usuarios SET estado_cuenta = 'INACTIVO_RETIRADO', motivo_estado = $2::varchar,

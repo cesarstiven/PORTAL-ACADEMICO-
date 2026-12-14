@@ -6,8 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "seed": "node seed.js",
-    "test": "node --test tests/matriculas.test.js",
-    "test:pg": "node --test tests/matriculas.pg.test.js"
+    "test": "node -e \"const fs=require('fs'),cp=require('child_process');const f=fs.readdirSync('tests').filter(x=>x.endsWith('.test.js')&&!x.endsWith('.pg.test.js')).map(x=>'tests/'+x);process.exit(cp.spawnSync(process.execPath,['--test',...f],{stdio:'inherit'}).status)\"",
+    "test:pg": "node -e \"const fs=require('fs'),cp=require('child_process');const f=fs.readdirSync('tests').filter(x=>x.endsWith('.pg.test.js')).map(x=>'tests/'+x);process.exit(cp.spawnSync(process.execPath,['--test',...f],{stdio:'inherit'}).status)\""
   },
   "keywords": [],
   "author": "",
